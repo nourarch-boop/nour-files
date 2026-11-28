@@ -9,8 +9,9 @@ INSTALL
 1. Download Nour-Files-V1.0-Nobara-x86_64-Setup.run (it goes to Downloads).
 2. Open Dolphin > Downloads, right-click the file > Properties > Permissions >
    tick "Is executable" > OK.
-3. Double-click it and choose "Execute" (or "Run in Konsole" to watch it).
-   It takes about half a minute.
+3. Double-click it and choose "Execute" when Dolphin asks.
+   A message says "Installing Nour Files…", and about half a minute later
+   "Nour Files V1.0 is installed".
 
    Or in Konsole:
        cd ~/Downloads

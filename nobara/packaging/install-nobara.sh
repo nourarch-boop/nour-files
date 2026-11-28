@@ -54,6 +54,12 @@ if [ "$(printf '%s\n2.34\n' "$GLIBC" | sort -V | head -1)" != "2.34" ]; then
     echo "Note: this Linux looks older than Nour Files needs (glibc $GLIBC, needs 2.34 or newer)." >&2
 fi
 
+notify() {  # a desktop message when started by a double-click (no terminal to read)
+    if [ ! -t 1 ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Nour Files" -i "${3:-system-software-install}" "$1" "$2" >/dev/null 2>&1 || true
+    fi
+}
+
 echo "================================================================"
 echo "  Nour Files V$VERSION — Nobara OS"
 echo "================================================================"
@@ -91,6 +97,7 @@ EOF
 chmod 644 "$DESKTOP_DIR/nour-files.desktop"
 refresh
 
+notify "Nour Files V$VERSION is installed" "Find it in the app launcher: Nour Files." "$ICONS/256x256/apps/nour-files.png"
 echo
 echo "✓ Nour Files V$VERSION is installed."
 echo "  Open it from the app launcher: Nour Files (globe icon)."

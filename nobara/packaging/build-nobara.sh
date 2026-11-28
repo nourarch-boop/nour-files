@@ -141,6 +141,10 @@ BASE="\${XDG_DATA_HOME:-\$HOME/.local/share}/NourFiles"
 mkdir -p "\$BASE"
 TMP="\$(mktemp -d "\$BASE/.setup-XXXXXX")"
 trap 'rm -rf "\$TMP"' EXIT HUP INT TERM
+if [ -z "\${1:-}" ] && [ ! -t 1 ] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "Nour Files" -i system-software-install "Installing Nour Files V$VERSION…" \
+        "This takes about half a minute." >/dev/null 2>&1 || true
+fi
 echo "Unpacking Nour Files V$VERSION…"
 LINE="\$(awk '/^__NOUR_FILES_PAYLOAD_BELOW__\$/ {print NR + 1; exit}' "\$0")"
 tail -n +"\$LINE" "\$0" | tar -xz -C "\$TMP"
