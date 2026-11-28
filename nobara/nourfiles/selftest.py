@@ -387,6 +387,17 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.search_field.clear()
     check(not win.search_active(), "Clearing the search goes back to the folder")
 
+    # --- long days: rebuilding the strip and preview many times must not pile up
+    from . import look as _look
+    win.canvas.select([f"{F}/R40 render.jpg"])
+    wait(300)
+    before = len(_look._listeners)
+    for i in range(30):
+        win.canvas.select([f"{F}/R40 render.jpg"] if i % 2 else [f"{F}/notes.txt"])
+        wait(20)
+    wait(400)
+    check(len(_look._listeners) - before < 40, f"Clicking around does not pile up memory ({len(_look._listeners) - before} extra)")
+
     # --- Photoshop Style
     win.canvas.select([f"{F}/R40 render.jpg"])
     win.set_theme("photoshop")

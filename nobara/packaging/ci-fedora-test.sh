@@ -48,8 +48,8 @@ du -sh /home/tester/.local/share/NourFiles/app | tee -a "$OUT/install.log"
 echo "== missing system libraries (should be none)"
 APP=/home/tester/.local/share/NourFiles/app
 find "$APP/python/lib/python3.12/site-packages/PySide6" -name "*.so*" -type f | while read -r f; do
-    ldd "$f" 2>/dev/null | grep "not found" | sed "s|^|$(basename "$f"): |"
-done | sort -u | tee "$OUT/ldd-missing.txt"
+    { ldd "$f" 2>/dev/null | grep "not found" | sed "s|^|$(basename "$f"): |"; } || true
+done | sort -u | tee "$OUT/ldd-missing.txt" || true
 ls "$APP/python/lib/python3.12/site-packages/PySide6/Qt/plugins/platforms" | tee "$OUT/platforms.txt"
 
 echo "== version"

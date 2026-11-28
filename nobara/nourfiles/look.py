@@ -68,8 +68,14 @@ def set_theme(name: str) -> None:
             _listeners.remove(fn)
 
 
-def on_theme(fn) -> None:
+def on_theme(fn, owner=None) -> None:
+    """Call fn when the theme changes; forget it when `owner` (a widget) is deleted."""
     _listeners.append(fn)
+    if owner is not None:
+        try:
+            owner.destroyed.connect(lambda *_a, fn=fn: _listeners.remove(fn) if fn in _listeners else None)
+        except (RuntimeError, AttributeError):
+            pass
 
 
 # ---------------------------------------------------------------- fonts
@@ -308,7 +314,7 @@ def themed_icon(button, name: str, size: int = 15, color_key: str = "text", fill
         button.setIconSize(QSize(size, size))
 
     refresh()
-    on_theme(refresh)
+    on_theme(refresh, button)
 
 
 def quiet(text: str = "", icon_name: str | None = None, tip: str = "", size: int = 14) -> QPushButton:
@@ -336,7 +342,7 @@ def card_button(text: str, icon_name: str = "star") -> QPushButton:
         b.setIconSize(QSize(22, 22))
 
     refresh()
-    on_theme(refresh)
+    on_theme(refresh, b)
     b.setProperty("discIcon", icon_name)
     return b
 
@@ -401,7 +407,7 @@ class SectionLabel(QLabel):
         super().__init__(text.upper())
         self.setFont(caps(size))
         self._refresh()
-        on_theme(self._refresh)
+        on_theme(self._refresh, self)
 
     def setText(self, text: str) -> None:  # noqa: N802 (Qt name)
         super().setText(text.upper())
@@ -415,7 +421,7 @@ class MutedLabel(QLabel):
         super().__init__(text)
         self.setFont(ui(size))
         self._refresh()
-        on_theme(self._refresh)
+        on_theme(self._refresh, self)
 
     def _refresh(self):
         self.setStyleSheet(f"color: {p.hex['muted']};")
@@ -427,7 +433,7 @@ class Pill(QLabel):
         self.setFont(caps(10))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._refresh()
-        on_theme(self._refresh)
+        on_theme(self._refresh, self)
 
     def _refresh(self):
         self.setStyleSheet(f"background: {p.hex['inset']}; color: {p.hex['text']}; border: 1px solid {p.hex['border']};"
@@ -486,7 +492,7 @@ class Segmented(QFrame):
             b.setIconSize(QSize(15, 15))
         b.toggled.connect(lambda _=False: refresh())
         refresh()
-        on_theme(refresh)
+        on_theme(refresh, b)
 
     def choose(self, key: str, notify: bool = False) -> None:
         self.value = key
