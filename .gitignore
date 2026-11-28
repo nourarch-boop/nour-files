@@ -1,0 +1,9 @@
+.DS_Store
+build/
+nobara/build/
+nobara/dist/
+nobara/.venv/
+ci-out/
+__pycache__/
+*.pyc
+*.part

@@ -1,0 +1,45 @@
+NOUR FILES V1.0 — INSTALL ON NOBARA OS
+======================================
+
+One file does everything: Nour-Files-V1.0-Nobara-x86_64-Setup.run
+It carries the app, its own Python and every library. No internet, no password,
+nothing else to install.
+
+INSTALL
+1. Download Nour-Files-V1.0-Nobara-x86_64-Setup.run (it goes to Downloads).
+2. Open Dolphin > Downloads, right-click the file > Properties > Permissions >
+   tick "Is executable" > OK.
+3. Double-click it and choose "Execute" (or "Run in Konsole" to watch it).
+   It takes about half a minute.
+
+   Or in Konsole:
+       cd ~/Downloads
+       chmod +x Nour-Files-V1.0-Nobara-x86_64-Setup.run
+       ./Nour-Files-V1.0-Nobara-x86_64-Setup.run
+
+4. Open the app launcher and type "Nour Files" (the grey globe icon).
+   To pin it: right-click it > Pin to Task Manager.
+
+UPDATE
+Run a newer Setup.run the same way. It replaces the app; favorites and settings stay.
+
+REMOVE
+    ./Nour-Files-V1.0-Nobara-x86_64-Setup.run --uninstall   (keeps favorites and settings)
+    ./Nour-Files-V1.0-Nobara-x86_64-Setup.run --purge       (removes those too)
+
+WHERE THINGS ARE
+    App:                     ~/.local/share/NourFiles/app
+    Favorites and settings:  ~/.config/nour-files
+    Command:                 nour-files   (or: nour-files ~/Documents)
+
+GOOD TO KNOW
+- Double-click the window's title bar to fill the screen (KDE's maximise); again to go back.
+- Drag files onto a folder to move them in; hold Ctrl to copy instead.
+- Cut (Ctrl+X) and Paste (Ctrl+V) move files, like Windows. Dolphin understands them too.
+- Unzip works for zip, rar, 7z and tar, with no extra program.
+- "Always open .dwg files with…" in Open With… sets the app for Dolphin as well.
+- Space bar enlarges the preview; Page Up / Page Down turn PDF pages.
+
+CHECK THE FILE (optional)
+    sha256sum Nour-Files-V1.0-Nobara-x86_64-Setup.run
+The result must match the line in SHA256SUMS.txt.

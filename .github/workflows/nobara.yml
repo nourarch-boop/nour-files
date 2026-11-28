@@ -1,0 +1,38 @@
+name: Nobara build and test
+
+# Builds Nour-Files-V<x>-Nobara-x86_64-Setup.run, installs it in a clean Fedora (Nobara's base) as a normal
+# user, runs the app's self-test there, and attaches the installer to the GitHub release of that version.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  nobara:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Setup.run
+        run: bash nobara/packaging/build-nobara.sh
+
+      - name: Install and test on Fedora
+        run: docker run --rm -v "$PWD:/w" fedora:42 bash /w/nobara/packaging/ci-fedora-test.sh
+
+      - name: Attach to the release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' nobara/nourfiles/__init__.py)"
+          TAG="v$VERSION"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --title "Nour Files V$VERSION" --notes "Nour Files V$VERSION"
+          fi
+          sudo chown -R "$USER" ci-out || true
+          if [ -d ci-out ]; then (cd ci-out && zip -qr ../nobara-test-results.zip .); fi
+          FILES=(nobara/dist/*-Setup.run nobara/dist/SHA256SUMS.txt "nobara/dist/INSTALL ON NOBARA.txt")
+          [ -f nobara-test-results.zip ] && FILES+=(nobara-test-results.zip)
+          gh release upload "$TAG" "${FILES[@]}" --clobber

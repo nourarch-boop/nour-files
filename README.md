@@ -1,0 +1,167 @@
+# Nour Files V1.0
+
+Your folders, favorite places and big previews in the Nour look (soft grey, Georgia headlines, one card button
+per window, fixed bottom strip for actions, optional Photoshop Style) — for the **Mac** and for **Nobara OS**.
+
+| | Mac | Nobara OS (Linux, KDE Plasma) |
+|---|---|---|
+| Code | `Sources/` (Swift / SwiftUI) | `nobara/` (Python 3.12 + Qt 6 / PySide6) |
+| Build | `./build.sh` | `nobara/packaging/build-nobara.sh`, or the GitHub Action "Nobara build and test" |
+| Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) |
+| Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` |
+
+Same globe icon (design B "Nour Grey"), same layout, same features. The Nobara notes are further down.
+
+# Mac version
+
+## Build
+
+```
+./build.sh
+```
+
+Builds `~/Applications/Nour Files.app` (bundle id `com.richmind.nour-files`) and signs it with the
+Apple Development certificate if one is valid, otherwise ad-hoc. The script skips revoked
+certificates: macOS treats an app signed with a revoked certificate as malware and moves it to the Trash.
+
+## What is in 1.0
+
+- **Open With…** (right-click a file, preview button, File menu ⌥⌘O): the apps that can open it (default
+  first, then A–Z, with icons), Choose another app…, and "Always open .ext files with …" — saved in Nour Files
+  (settings.openWith) and sent to macOS so Finder uses it too. Double-click then opens with that app.
+- **Folder colors**: right-click a folder (list, icons, sidebar, tab, favorite) ▸ Color…, or Color… in the
+  strip / File menu. Color Studio: the five Nour palettes, recent colors, any color (field + hue slider), hex
+  code; No color removes it. Kept in folder-colors.json (follows renames and moves); nothing is written into
+  the folders, so shared OneDrive folders stay untouched.
+- **Reorder favorites**: drag a favorite (sidebar row, card or list row) onto another one; the list makes room
+  live and the order is saved. Dragging a favorite never moves the folder itself; real files dropped on a
+  favorite folder are moved into it.
+- **Favorites** page: cards (with a mosaic of recent pictures inside each folder) or a list;
+  order by my order / name / date added / last modified; filter folders / files.
+  Add with the card button (⌘D), the bottom strip, a right-click, or by dropping folders on the sidebar.
+- **Browse** page: breadcrumbs, back / forward / up, list or icons (size slider),
+  kind chips (Folders, Images, PDF, Drawings & 3D, Documents, Video…), sort by name, kind,
+  dates, size; group by kind or date.
+- **Preview** panel: large picture or live PDF / video / document preview, plus details
+  (pixels, dpi, colour, PDF pages + paper size, duration, dates, cloud status, folder size).
+  Space bar = full Quick Look. Drag the divider to make the preview wider.
+- **Search**: this folder, folder + subfolders, all favorites, or the whole Mac (Spotlight).
+- **Saving into folders**: drag files onto any folder (list row, icon tile, favorite card, sidebar
+  place, path bar) to move them in — same disk moves like Finder, ⌥ Option copies, several selected
+  files move together, Undo move in the status line. Also New Folder…, Rename…, Paste,
+  Move to Trash with Put back, Copy Path, Reveal in Finder.
+- **Unzip** (no third-party app): .zip with macOS `ditto`, .rar / .7z / .tar / .tgz with macOS `tar`
+  (libarchive). "Report.zip" → folder "Report" in the same place; a single inner folder is not nested
+  again; an existing "Report" makes "Report 2"; the zip is kept. Double-click / Return / Unzip button /
+  right-click / File ▸ Unzip (⌥⌘U). The preview shows what is inside and the folder it will make.
+- **Tabs** (top row): + or ⌘T opens a tab, × or ⌘W closes it, ⌃Tab / ⌃⇧Tab switch. Each tab keeps its
+  folder, Back/Forward and selection; open tabs come back next launch. Right-click a folder ▸ Open in New
+  Tab (or ⌘-double-click). Drop files on a tab to move them into its folder. Tabs narrow, then scroll.
+- **Cut & Paste** (Windows style): Cut (⌘X, right-click, strip) fades the files; Paste (⌘V, right-click
+  empty space, Paste here) in another folder or tab moves them, with Undo move. Esc cancels a cut;
+  copying something else replaces it.
+- **Selecting**: drag a box across empty space to select several files (⌘ adds to the selection);
+  a click on empty space clears it.
+- **Right-click on empty space**: Paste (copies of copied files), Move Here (moves them; Undo move),
+  New Folder…, Select All, Add This Folder to Favorites, Open in Finder, Copy Path.
+  Right-click a folder: Paste Into / Move Copied Items Into that folder.
+- **One PDF**: select PDFs and photos → right-click ▸ Combine … into One PDF… (or One PDF… in the
+  strip). Pages follow the list order; each photo becomes a page in its own shape, long side 420 mm (A3).
+  Default name "YYYY.MM.DD Combined", saved in the same folder.
+- **Zip**: right-click ▸ Compress … into a Zip (or Zip in the strip). One item → "Name.zip", several →
+  "Archive.zip", same folder. Made with ditto without hidden Mac files, names flagged UTF-8 so
+  Arabic names show correctly on Windows.
+- **PDF preview**: page by page (PDFKit) with ▲ ▼ buttons, Page Up / Page Down, "Page 3 of 50",
+  and Enlarge (the preview fills the window; Esc or Smaller goes back; keeps the same page).
+- **Fill**: double-click the empty top of the window (or the empty part of the white bar) to fill the
+  screen around the menu bar and Dock (like the green button's Fill); double-click again to go back.
+  Also View ▸ Fill Screen (⌃⌘F); real full screen stays in View ▸ Full Screen.
+- First launch: a welcome dialog that asks macOS for Desktop, Documents, Downloads, OneDrive access.
+
+## App icon
+
+Design B "Nour Grey" (chosen 2026-11-28): drawn by `tools/globe-icons.swift`
+(`sheet <out.png>` shows all six designs A–F; `iconset <letter> <dir>` makes one). build.sh sets `ICON_DESIGN`.
+
+## Where things are kept
+
+`~/Library/Application Support/Nour Files/` — `favorites.json`, `settings.json`.
+
+## Testing without touching real favorites
+
+```
+"~/Applications/Nour Files.app/Contents/MacOS/NourFiles" --data-dir /tmp/nf-test \
+   --workspace browse --open <folder> --view icons --select <file> --print-window
+```
+
+Test switches (drive the same code the mouse and keys use): `--drop <file> --into <folder> [--undo-after]`,
+`--pdf-steps N` (Page Down N times, prints the page), `--expand`, `--unzip <archive>`, `--fill`,
+`--paste-from <file>`, `--move-from <file>`, `--combine <file>` (repeat), `--compress <file>` (repeat),
+`--tab <folder>` (repeat), `--cut <file> --into <folder>`, `--private-pasteboard` (tests never touch the real clipboard).
+Other options: `--search <text> --scope folder|subfolders|favorites|mac`, `--sort modified --desc`,
+`--group kind|date`, `--kind image`, `--theme photoshop`, `--welcome`, `--size 1480x920`, `--hit`.
+With `--print-window`, capture the window with `screencapture -x -o -l <window number> out.png`.
+
+## Next
+
+The filing system (rules for where files go, project / revision naming).
+
+
+# Nobara version
+
+`nobara/` is the same app for Nobara OS (Fedora-based Linux with KDE Plasma), written in Python with Qt 6
+(PySide6 6.12) and PyMuPDF for PDFs. Same layout, colours, wording and features as the Mac version.
+
+## Install on Nobara
+
+Download `Nour-Files-V1.0-Nobara-x86_64-Setup.run` from the v1.0 release, make it executable
+(Dolphin: Properties ▸ Permissions ▸ Is executable) and run it. It installs for your user only:
+no password, no internet, nothing else needed (it carries its own Python and every library).
+Details: `nobara/INSTALL ON NOBARA.txt`. Remove with `--uninstall` (keeps favorites) or `--purge`.
+
+## How it differs from the Mac (only where Linux works differently)
+
+- **Fill**: double-click the window's title bar (KDE maximise) or the empty part of the top row; real full screen F11.
+- **Space** enlarges the preview (Linux has no Quick Look); Esc goes back.
+- **Unzip**: .zip with Python's zipfile (Arabic names kept, `__MACOSX` clutter skipped, password zips refused politely);
+  .rar / .rar5 / .7z / .tar with the system's libarchive (part of every Nobara / Fedora install). Same folder rules.
+- **Open With…**: the apps from the .desktop files that open that kind of file (default first, then A–Z),
+  "Show every app", and "Always open .ext files with…" which writes it to `mimeapps.list` (xdg-mime), so Dolphin uses it too.
+- **Cut & Paste** put the files on the clipboard the way Dolphin and GNOME Files read them, so a cut in Nour Files
+  can be pasted in Dolphin and the other way round.
+- **Move to Trash** uses the desktop Trash; "Put back" in the status line undoes it.
+- **Search ▸ This PC** walks the home folder and connected drives (no Spotlight on Linux).
+- **Show in Folder** opens Dolphin with the file selected.
+- Keys: Ctrl instead of ⌘; Ctrl+drag copies; Alt+Left/Right/Up go back / forward / up; F2 rename; Delete = Trash;
+  Ctrl+T / Ctrl+W tabs; Ctrl+Tab next tab; Page Up / Page Down turn PDF pages; Ctrl+Z undoes a move or trash.
+  All menus are under the ⋯ button (no menu bar).
+
+## Run from the source
+
+```
+cd nobara
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python run.py [folder]
+```
+
+## Test
+
+```
+QT_QPA_PLATFORM=offscreen python3 run.py --selftest /tmp/nf-test
+```
+
+Makes a folder of test files, drives the same code the mouse and keys use (clicks, box selection, double-click,
+arrows, PDF pages, unzip zip + rar, zip, one PDF, cut & paste, drag onto a folder, undo, trash, Open With, colours,
+favorites reorder, tabs, search, Photoshop Style), saves pictures and `report.txt`. Settings, trash and app choices
+stay inside the test folder. Other switches: `--data-dir`, `--open`, `--select`, `--view`, `--workspace`,
+`--search` / `--scope`, `--theme photoshop`, `--expand`, `--pdf-steps N`, `--private-clipboard`,
+`--screenshot out.png --delay ms`, `--size 1400x880`.
+
+The GitHub Action (`.github/workflows/nobara.yml`, run it from the Actions tab) builds the Setup.run, installs it
+in a clean Fedora as a normal user, runs the self-test there (with RAR4 and RAR5 samples), takes a real X11 picture,
+uninstalls, and attaches the Setup.run to the release.
+
+## Licences of what the Nobara build carries
+
+Qt / PySide6 (LGPL v3), PyMuPDF (AGPL v3), Python (PSF), Lucide icons (ISC, `nobara/nourfiles/assets/ui`),
+Gelasio font (OFL, used when Georgia is not on the PC).
