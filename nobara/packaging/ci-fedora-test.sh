@@ -11,7 +11,7 @@ RUN="$(ls "$ROOT"/nobara/dist/*-Setup.run | head -1)"
 echo "== desktop libraries a Nobara KDE PC already has"
 dnf -y -q install fontconfig google-noto-sans-fonts dejavu-sans-fonts libxkbcommon libxkbcommon-x11 mesa-libEGL \
     mesa-libGL libglvnd-glx libglvnd-egl libglvnd-opengl xcb-util-cursor xcb-util-image xcb-util-keysyms \
-    xcb-util-renderutil xcb-util-wm libXrender libXi libSM libICE glib2 dbus-libs libarchive xorg-x11-server-Xvfb \
+    xcb-util-renderutil xcb-util-wm libXrender libXrandr libXi libSM libICE glib2 dbus-libs libarchive xorg-x11-server-Xvfb \
     xdg-utils findutils procps-ng python3 libwayland-client libwayland-cursor libwayland-egl pulseaudio-libs \
     alsa-lib which file >/dev/null
 

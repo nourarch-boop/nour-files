@@ -76,6 +76,20 @@ rm -f "$Q/Qt/lib/libQt6QuickControls2"* "$Q/Qt/lib/libQt6QuickDialogs2"* "$Q/Qt/
 rm -rf "$SITE/bin" "$SITE"/pip "$SITE"/pip-*.dist-info "$STAGE/python/bin/pip"*
 find "$SITE" -name "*.pyi" -delete
 find "$STAGE" -name "__pycache__" -type d -prune -exec rm -rf {} +
+# on Linux: drop the Qt parts that need a module left out above (they could never load)
+if [ "$(uname -s)" = "Linux" ] && command -v ldd >/dev/null; then
+    for pass in 1 2 3; do
+        removed=0
+        while IFS= read -r f; do
+            if ldd "$f" 2>/dev/null | grep -qE "libQt6[A-Za-z0-9]*\.so[.0-9]* => not found"; then
+                rm -f "$f"; removed=$((removed + 1))
+            fi
+        done < <(find "$Q" \( -name "*.so" -o -name "*.so.*" \) -type f)
+        find "$Q" -xtype l -delete
+        [ "$removed" -eq 0 ] && break
+        echo "   left out $removed Qt parts that need modules Nour Files does not use"
+    done
+fi
 # wheels hold libfoo.so, libfoo.so.6 and libfoo.so.6.1 as three copies: keep one, link the others
 "$HOSTPY" -I - "$SITE" <<'PY'
 import collections, hashlib, os, sys

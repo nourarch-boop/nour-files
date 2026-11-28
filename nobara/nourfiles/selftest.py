@@ -218,6 +218,14 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.go_up()
     check(win.current_folder == F, "Up goes to the enclosing folder")
 
+    # --- video and sound (Qt Multimedia with its own FFmpeg)
+    try:
+        from PySide6.QtMultimedia import QMediaPlayer
+        player_ok = win.preview.video.ok and QMediaPlayer().isAvailable()
+    except Exception:
+        player_ok = False
+    check(player_ok, "The video player is available (Qt Multimedia)")
+
     # --- PDF page by page
     pdf = f"{F}/Technical Progress Report.pdf"
     win.canvas.select([pdf])
