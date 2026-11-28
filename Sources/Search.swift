@@ -124,6 +124,7 @@ final class ThumbCache {
 
     init() {
         cache.countLimit = 1500
+        cache.totalCostLimit = 600_000_000   // about 600 MB of pictures; big preview pictures count for more
         icons.countLimit = 3000
     }
 
@@ -140,7 +141,8 @@ final class ThumbCache {
     }
 
     private func key(_ url: URL, _ size: CGFloat) -> NSString {
-        let bucket = size <= 32 ? 32 : size <= 64 ? 64 : size <= 128 ? 128 : size <= 256 ? 256 : size <= 512 ? 512 : 1024
+        let bucket = size <= 32 ? 32 : size <= 64 ? 64 : size <= 128 ? 128 : size <= 256 ? 256 : size <= 512 ? 512
+            : size <= 1024 ? 1024 : size <= 2048 ? 2048 : 4096
         return "\(url.path)|\(bucket)" as NSString
     }
 
@@ -152,7 +154,8 @@ final class ThumbCache {
                                                representationTypes: .all)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
             let img = rep?.nsImage
-            if let img { self.cache.setObject(img, forKey: k) }
+            if let img, let cg = rep?.cgImage { self.cache.setObject(img, forKey: k, cost: cg.width * cg.height * 4) }
+            else if let img { self.cache.setObject(img, forKey: k) }
             DispatchQueue.main.async { completion(img) }
         }
     }

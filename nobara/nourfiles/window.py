@@ -1079,6 +1079,9 @@ class MainWindow(QMainWindow):
             add("Zip", "file-archive", lambda: self.compress(self.selection_paths()))
             if len(paths) == 1:
                 add("Rename…", "pencil", self.rename)
+            else:
+                add("Rename in Series…", "pencil", lambda: self.rename_series(self.selection_paths()),
+                    "One name for all, numbered 1, 2, 3… in the order of the list")
             if all(is_dir):
                 add("Color…", "palette", lambda: self.choose_color(self.selection_paths()))
             add("Cut", "scissors", self.cut_selection)
@@ -1271,23 +1274,30 @@ class MainWindow(QMainWindow):
         if key is None:
             self.background_menu(pos)
         else:
-            self.item_menu(self.selection_paths() or [key], pos)
+            self.item_menu(self.selection_paths() or [key], pos, key)
 
-    def item_menu(self, paths: list[str], pos: QPoint) -> None:
+    def item_menu(self, paths: list[str], pos: QPoint, key: str | None = None) -> None:
+        self.build_item_menu(paths, key).exec(pos)
+
+    def build_item_menu(self, paths: list[str], key: str | None = None):
         m = self._menu()
         dirs = [p for p in paths if os.path.isdir(p)]
         files = [p for p in paths if not os.path.isdir(p)]
+        clicked = key or paths[0]
         m.addAction("Open", lambda: self.open_paths(paths))
         if len(files) == 1 and not dirs:
             m.addAction("Open With…", lambda: self.show_open_with(files))
+        if apps.can_wallpaper(clicked):
+            m.addAction("Set as Desktop Wallpaper", lambda: self.set_wallpaper(clicked))
         if dirs:
             m.addAction("Open in New Tab" if len(dirs) == 1 else f"Open {len(dirs)} in New Tabs",
                         lambda: [self.new_tab(d) for d in dirs])
         m.addSeparator()
         if any(ops.can_unzip(p) for p in paths):
             m.addAction("Unzip Here", lambda: self.unzip(paths))
-        if files and not dirs and all(ops.can_combine(p) for p in files):
-            m.addAction(f"Combine {plural(len(files), 'file')} into One PDF…", lambda: self.combine(files))
+        if files and not dirs and all(ops.can_combine(p) for p in files) and not (len(files) == 1 and files[0].lower().endswith(".pdf")):
+            m.addAction("Make a PDF of This Photo…" if len(files) == 1 else f"Combine {len(files)} Files into One PDF…",
+                        lambda: self.combine(files))
         m.addAction(f"Compress “{self._amp(os.path.basename(paths[0]))}” into a Zip" if len(paths) == 1
                     else f"Compress {len(paths)} items into a Zip", lambda: self.compress(paths))
         m.addSeparator()
@@ -1303,6 +1313,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         if len(paths) == 1:
             m.addAction("Rename…", self.rename)
+        else:
+            m.addAction(f"Rename {len(paths)} Items in a Series…", lambda: self.rename_series(paths))
         if dirs and not files:
             m.addAction("Color…", lambda: self.choose_color(dirs))
         if all(self.is_favorite(p) for p in paths):
@@ -1313,7 +1325,7 @@ class MainWindow(QMainWindow):
         m.addAction("Copy Path", lambda: self.copy_paths(paths))
         m.addSeparator()
         m.addAction("Move to Trash", self.trash_selection)
-        m.exec(pos)
+        return m
 
     def background_menu(self, pos: QPoint) -> None:
         m = self._menu()
@@ -1347,12 +1359,17 @@ class MainWindow(QMainWindow):
             self.favorite_menu(self.fav_canvas.selected_keys() or [key], pos)
 
     def favorite_menu(self, paths: list[str], pos: QPoint) -> None:
+        self.build_favorite_menu(paths).exec(pos)
+
+    def build_favorite_menu(self, paths: list[str]):
         m = self._menu()
         p0 = paths[0]
         dirs = [p for p in paths if os.path.isdir(p)]
         m.addAction("Open", lambda: self.open_paths(paths) if len(paths) > 1 else self._fav_activated(p0, Qt.KeyboardModifier(0)))
         if len(paths) == 1 and os.path.isfile(p0):
             m.addAction("Open With…", lambda: self.show_open_with([p0]))
+        if len(paths) == 1 and apps.can_wallpaper(p0):
+            m.addAction("Set as Desktop Wallpaper", lambda: self.set_wallpaper(p0))
         if dirs:
             m.addAction("Open in New Tab", lambda: [self.new_tab(d) for d in dirs])
             m.addAction("Color…", lambda: self.choose_color(dirs))
@@ -1363,7 +1380,62 @@ class MainWindow(QMainWindow):
             m.addAction("Move Down", lambda: self.move_favorite(p0, 1))
         m.addSeparator()
         m.addAction("Remove from Favorites", lambda: self.remove_favorites(paths))
-        m.exec(pos)
+        return m
+
+    def preview_menu(self, it, pos: QPoint) -> None:
+        """Right-click on the big picture in the preview panel."""
+        m = self.build_preview_menu(it)
+        if m is not None:
+            m.exec(pos)
+
+    def build_preview_menu(self, it):
+        if it is None:  # several items: the same menu as in the list
+            paths = self.selection_paths()
+            return self.build_item_menu(paths) if paths else None
+        m = self._menu()
+        folder_itself = it.is_dir and it.path == self.current_folder and not self.selection_paths()
+        if it.is_dir:
+            if not folder_itself:
+                m.addAction("Open", lambda: self.go(it.path))
+            m.addAction("Open in New Tab", lambda: self.new_tab(it.path))
+            m.addAction("Color…", lambda: self.choose_color([it.path]))
+        else:
+            m.addAction("Open", lambda: self.open_paths([it.path]))
+            m.addAction("Open With…", lambda: self.show_open_with([it.path]))
+        if apps.can_wallpaper(it.path):
+            m.addSeparator()
+            m.addAction("Set as Desktop Wallpaper", lambda: self.set_wallpaper(it.path))
+        m.addSeparator()
+        if not folder_itself:
+            m.addAction("Smaller" if self.expanded else "Enlarge", self.toggle_expanded)
+            m.addAction("Copy", lambda: (self._set_clipboard(ops.clipboard_data([it.path], cut=False)),
+                                         self.status(f"Copied “{it.name}”")))
+        m.addAction("Copy Path", lambda: self.copy_paths([it.path]))
+        m.addSeparator()
+        if self.is_favorite(it.path):
+            m.addAction("Remove from Favorites", lambda: self.remove_favorites([it.path]))
+        else:
+            m.addAction("Add to Favorites", lambda: self.add_favorites([it.path]))
+        m.addAction("Show in Folder", lambda: self.reveal([it.path]))
+        return m
+
+    # ================================================================ desktop wallpaper
+
+    def set_wallpaper(self, path: str) -> None:
+        if not apps.can_wallpaper(path):
+            self.status("Desktop wallpaper needs a photo (JPEG, PNG, WebP…)")
+            return
+        name = os.path.basename(path)
+        self.status(f"Setting “{name}” as the desktop wallpaper…")
+        self.busy(True)
+
+        def done(result):
+            self.busy(False)
+            if isinstance(result, Exception):
+                self.status(f"Could not set the wallpaper: {result}")
+            else:
+                self.status(f"“{name}” is now your desktop wallpaper")
+        self.bg.run(apps.set_wallpaper, path, done=done)
 
     def place_menu(self, path: str, pos: QPoint) -> None:
         m = self._menu()
@@ -1463,6 +1535,13 @@ class MainWindow(QMainWindow):
             self.status("Nothing to undo")
             return
         self.set_undo("", "", [])
+        if u["kind"] == "series":
+            back = ops.move_two_phase([(b, a) for a, b in u["pairs"]])
+            self._follow_steps(back["steps"])
+            self.status(f"Put back the old names of {len(back['done'])} items" if not back["failed"]
+                        else f"Put back {len(back['done'])} names · could not: {back['failed'][0]}")
+            self.load_folder(keep=True, select=[b for _, b in back["done"]] or None)
+            return
         self.busy(True)
         fn = ops.put_back if u["kind"] == "trash" else ops.undo_moves
 
@@ -1600,6 +1679,9 @@ class MainWindow(QMainWindow):
 
     def rename(self) -> None:
         paths = self.selection_paths()
+        if len(paths) > 1 and self.workspace == "browse":
+            self.rename_series(paths)
+            return
         if len(paths) != 1 or self.workspace != "browse":
             return
         old = paths[0]
@@ -1624,6 +1706,48 @@ class MainWindow(QMainWindow):
             self._run_search()
         else:
             self.load_folder(select=[new])
+
+    def rename_series(self, paths: list[str], name: str | None = None, start: int = 1, pad: bool = False) -> None:
+        """Rename the items in one go: 'Lobby 1.jpg', 'Lobby 2.jpg' … in the order of the list."""
+        order = {e.key: i for i, e in enumerate(self.canvas.flat)}
+        paths = sorted(paths, key=lambda p: order.get(p, 10 ** 6))
+        if len(paths) < 2:
+            return
+        if name is None:
+            d = dialogs.SeriesDialog(self, paths)
+            if not d.exec():
+                return
+            name, start, pad = d.values()
+        plan = ops.series_plan(paths, name, start, pad)
+        if not plan:
+            self.status("Type a name for the series")
+            return
+        clash = ops.series_clash(plan)
+        if clash:
+            self.status(f"“{clash}” already exists in this folder · choose another name")
+            return
+        changes = [(a, b) for a, b in plan if os.path.abspath(a) != os.path.abspath(b)]
+        if not changes:
+            self.status("The names are already like that")
+            return
+        result = ops.move_two_phase(changes)
+        self._follow_steps(result["steps"])
+        if result["done"]:
+            self.set_undo("Undo rename", "series", result["done"])
+        first, last = os.path.basename(plan[0][1]), os.path.basename(plan[-1][1])
+        self.status(f"Renamed {len(plan)} items: “{first}” … “{last}”" if not result["failed"] else
+                    f"Renamed {len(result['done'])} of {len(changes)} · could not rename {result['failed'][0]}")
+        if self.search_active():
+            self._run_search()
+        else:
+            self.load_folder(select=[b for _, b in plan])
+
+    def _follow_steps(self, steps: list[tuple[str, str, str]]) -> None:
+        """Favorites and colours follow names that changed at the same time (old → temp → new, never chained)."""
+        for src, temp, _ in steps:
+            self.follow_move(src, temp)
+        for _, temp, dst in steps:
+            self.follow_move(temp, dst)
 
     def choose_color(self, paths: list[str]) -> None:
         folders = [p for p in paths if os.path.isdir(p)]

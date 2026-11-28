@@ -113,16 +113,18 @@ class Thumbs(QObject):
         self.mosaics: dict[str, list[str]] = {}
         self.mosaic_pending: set[str] = set()
         self.limit = limit
+        self.budget = 600_000_000   # bytes of pictures kept in memory (big preview pictures count for more)
+        self.bytes = 0
         self.emitter = _Emitter()
         self.emitter.done.connect(self._done)
         self.emitter.mosaic.connect(self._mosaic_done)
 
     @staticmethod
     def bucket(size: float) -> int:
-        for b in (96, 192, 384, 768, 1536):
+        for b in (96, 192, 384, 768, 1536, 3072):
             if size <= b:
                 return b
-        return 2048
+        return 4096
 
     def _key(self, path: str, bucket: int) -> tuple:
         try:
@@ -141,7 +143,7 @@ class Thumbs(QObject):
             return self.cache[key]
         # a smaller one already known is better than nothing while the right one loads
         fallback = None
-        for smaller in (96, 192, 384, 768, 1536):
+        for smaller in (96, 192, 384, 768, 1536, 3072):
             if smaller >= b:
                 break
             k2 = self._key(path, smaller)
@@ -160,9 +162,17 @@ class Thumbs(QObject):
         key = self._key(path, bucket)
         self.pending.discard(key)
         self.pending = {k for k in self.pending if not (k[0] == path and k[1] == bucket)}
-        self.cache[key] = None if img.isNull() else QPixmap.fromImage(img)
-        while len(self.cache) > self.limit:
-            self.cache.popitem(last=False)
+        pm = None if img.isNull() else QPixmap.fromImage(img)
+        old = self.cache.pop(key, None)
+        if old is not None:
+            self.bytes -= old.width() * old.height() * 4
+        self.cache[key] = pm
+        if pm is not None:
+            self.bytes += pm.width() * pm.height() * 4
+        while len(self.cache) > 1 and (len(self.cache) > self.limit or self.bytes > self.budget):
+            _, gone = self.cache.popitem(last=False)
+            if gone is not None:
+                self.bytes -= gone.width() * gone.height() * 4
         self.ready.emit(path)
 
     def mosaic(self, folder: str) -> list[str] | None:

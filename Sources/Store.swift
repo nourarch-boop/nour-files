@@ -212,6 +212,11 @@ struct LaunchOptions {
     var dropInto: URL?
     var undoAfter = false
     var unzip: URL?
+    var wallpaperTest: URL?
+    var series: [URL] = []
+    var seriesName: String?
+    var seriesStart = 1
+    var seriesPad = false
     var fill = false
     var pasteFrom: URL?
     var combine: [URL] = []
@@ -257,6 +262,11 @@ struct LaunchOptions {
             case "--paste-from": o.pasteFrom = next().map { URL(fileURLWithPath: $0) }
             case "--move-from": o.moveFrom = next().map { URL(fileURLWithPath: $0) }
             case "--unzip": o.unzip = next().map { URL(fileURLWithPath: $0) }
+            case "--wallpaper-test": o.wallpaperTest = next().map { URL(fileURLWithPath: $0) }
+            case "--series": if let s = next() { o.series.append(URL(fileURLWithPath: s).standardizedFileURL) }
+            case "--series-name": o.seriesName = next()
+            case "--series-start": o.seriesStart = Int(next() ?? "1") ?? 1
+            case "--series-pad": o.seriesPad = true
             case "--size":
                 if let s = next() {
                     let parts = s.split(separator: "x").compactMap { Double($0) }

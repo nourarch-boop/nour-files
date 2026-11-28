@@ -4,8 +4,8 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -33,15 +33,64 @@ class _Signals(QObject):
 
 
 class Stage(QWidget):
-    """Paints a picture (or a drawn icon) centred in the rounded grey box."""
+    """Paints a picture (or a drawn icon) centred in the rounded grey box.
+    For photos (`zoomable`), the mouse over it shows the photo 4× larger, following the mouse:
+    the spot under the pointer stays under the pointer, inside the same rounded box."""
+    ZOOM = 4.0
 
     def __init__(self):
         super().__init__()
         self.pixmap: QPixmap | None = None
         self.painter_fn = None
         self.mosaic: list[QPixmap] = []
+        self.zoomable = False
+        self.hover: QPointF | None = None
+        self.zoom = 1.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._zoom_step)
+        self.setMouseTracking(True)
         self.setMinimumHeight(120)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def reset_zoom(self) -> None:
+        self._anim.stop()
+        self.hover = None
+        self.zoom = 1.0
+
+    def _zoom_to(self, target: float) -> None:
+        if abs(self.zoom - target) < 1e-3 and self._anim.state() != QVariantAnimation.State.Running:
+            return
+        self._anim.stop()
+        self._anim.setStartValue(self.zoom)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def _zoom_step(self, value) -> None:
+        self.zoom = float(value)
+        if self.zoom <= 1.001 and self._anim.endValue() == 1.0:
+            self.zoom = 1.0
+        self.update()
+
+    def mouseMoveEvent(self, ev):  # noqa: N802
+        if self.zoomable and self.pixmap is not None:
+            self.hover = ev.position()
+            if self.zoom < self.ZOOM and self._anim.endValue() != self.ZOOM:
+                self._zoom_to(self.ZOOM)
+            self.update()
+        super().mouseMoveEvent(ev)
+
+    def enterEvent(self, ev):  # noqa: N802
+        if self.zoomable and self.pixmap is not None:
+            self.hover = ev.position()
+            self._zoom_to(self.ZOOM)
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev):  # noqa: N802
+        if self.zoom > 1.0 or self._anim.state() == QVariantAnimation.State.Running:
+            self._zoom_to(1.0)
+        super().leaveEvent(ev)
 
     def paintEvent(self, _):  # noqa: N802
         p = QPainter(self)
@@ -53,9 +102,18 @@ class Stage(QWidget):
             w, h = pm.width() / pm.devicePixelRatio(), pm.height() / pm.devicePixelRatio()
             s = min(box.width() / w, box.height() / h)
             r = QRectF(box.center().x() - w * s / 2, box.center().y() - h * s / 2, w * s, h * s)
+            if self.zoom > 1.0 and self.hover is not None:
+                clip = QPainterPath()
+                clip.addRoundedRect(QRectF(self.rect()), look.p.r(14), look.p.r(14))
+                p.setClipPath(clip)
+                c = self.hover   # scale around the pointer: that spot stays where it is
+                p.translate(c)
+                p.scale(self.zoom, self.zoom)
+                p.translate(-c)
             p.drawPixmap(r, pm, QRectF(pm.rect()))
-            p.setPen(QPen(QColor(0, 0, 0, 30), 1))
-            p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
+            if self.zoom <= 1.0:
+                p.setPen(QPen(QColor(0, 0, 0, 30), 1))
+                p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         elif self.mosaic:
             gap = 4
             n = len(self.mosaic)
@@ -233,6 +291,7 @@ class PreviewPanel(QFrame):
         self.box.addWidget(self.frame, 5)
         self.frame.installEventFilter(self)
         self.stage.installEventFilter(self)
+        self.video.video.installEventFilter(self)
 
         # the details
         self.scroll = QScrollArea()
@@ -291,6 +350,8 @@ class PreviewPanel(QFrame):
         self.stage.pixmap = None
         self.stage.mosaic = []
         self.stage.painter_fn = None
+        self.stage.reset_zoom()
+        self.stage.zoomable = False
         self.stack.setCurrentWidget(self.stage)
         self._clear_rows()
         if target is None:
@@ -371,7 +432,8 @@ class PreviewPanel(QFrame):
             self.stage.painter_fn = lambda p, r: glyphs.folder(p, r, color)
 
     def _load_picture(self, it: Item) -> None:
-        need = max(self.stage.width(), self.stage.height(), 300) * 2
+        self.stage.zoomable = True   # photos magnify 4× under the mouse, so load more detail
+        need = max(self.stage.width(), self.stage.height(), 300) * 2 * Stage.ZOOM
         pm = self.win.thumbs.get(it.path, need)
         self.stage.pixmap = pm
 
@@ -466,6 +528,9 @@ class PreviewPanel(QFrame):
             return True
         if ev.type() == ev.Type.MouseButtonDblClick and obj is self.stage:
             self.win.toggle_expanded()
+            return True
+        if ev.type() == ev.Type.ContextMenu and obj in (self.stage, self.frame, self.video.video):
+            self.win.preview_menu(self.current, ev.globalPos())
             return True
         return super().eventFilter(obj, ev)
 

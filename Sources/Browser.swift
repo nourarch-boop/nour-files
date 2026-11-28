@@ -9,6 +9,7 @@ struct ThumbView: View {
     let size: CGFloat
     var height: CGFloat? = nil       // a shorter box (icon view): the picture fits inside it
     var framed = false
+    var loadScale: CGFloat = 1        // the preview loads more detail (up to 4×), for the hover magnifier
     @State private var image: NSImage?
 
     var body: some View {
@@ -27,7 +28,8 @@ struct ThumbView: View {
     }
 
     private func load() {
-        let want = max(size, height ?? size)
+        let base = max(size, height ?? size)
+        let want = loadScale > 1 ? min(base * loadScale, max(base, 2048)) : base   // at most 2048 pt (4096 px)
         if let c = ThumbCache.shared.cached(url, size: want) { image = c; return }
         let u = url
         ThumbCache.shared.thumbnail(url, size: want) { img in
@@ -303,6 +305,9 @@ struct ItemMenu: View {
             Button("Color…") { m.dialog = .folderColor(targets.filter(m.isDirectory)) }
         }
         Button("Quick Look") { if !m.selection.contains(url) { m.selection = [url] }; m.quickLook() }
+        if m.canSetWallpaper(url) {
+            Button("Set as Desktop Wallpaper") { m.setWallpaper(url) }
+        }
         if m.isSearchActive { Button("Show in Enclosing Folder") { m.showInBrowse(url) } }
         Divider()
         if targets.allSatisfy(m.isFavorite) {
@@ -311,7 +316,11 @@ struct ItemMenu: View {
             Button("Add to Favorites") { m.addFavorites(targets) }
         }
         Divider()
-        Button("Rename…") { m.dialog = .rename(url) }
+        if targets.count > 1 {
+            Button("Rename \(targets.count) Items in a Series…") { m.dialog = .renameSeries(targets) }
+        } else {
+            Button("Rename…") { m.dialog = .rename(url) }
+        }
         Button("Cut") { if !m.selection.contains(url) { m.selection = [url] }; m.cutSelection() }
         Button("Copy") { if !m.selection.contains(url) { m.selection = [url] }; m.copySelectionToPasteboard() }
         if PDFMaker.canCombine(targets) {
@@ -456,6 +465,9 @@ struct SelectionStrip: View {
                 }
                 if sel.count == 1 {
                     QuietButton(title: "Rename…", icon: "pencil", inset: true, compact: true) { m.dialog = .rename(sel[0]) }
+                } else {
+                    QuietButton(title: "Rename in Series…", icon: "pencil", inset: true, compact: true) { m.dialog = .renameSeries(sel) }
+                        .help("One name for all, numbered 1, 2, 3… in the order of the list")
                 }
                 QuietButton(title: "Cut", icon: "scissors", inset: true, compact: true) { m.cutSelection() }
                     .help("Cut (⌘X): Paste in another folder moves them there")
