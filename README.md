@@ -29,6 +29,19 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
 - **Open With…** (right-click a file, preview button, File menu ⌥⌘O): the apps that can open it (default
   first, then A–Z, with icons), Choose another app…, and "Always open .ext files with …" — saved in Nour Files
   (settings.openWith) and sent to macOS so Finder uses it too. Double-click then opens with that app.
+- **Rename in a series**: select several files (or photos, or folders) ▸ right-click ▸ Rename N Items in a Series…
+  (or Rename in Series… in the bottom strip, or File ▸ Rename…). One name + a number in the order of the list
+  ("Lobby 1.jpg" … "Lobby 10.jpg"), each keeps its own type; Start at any number; Leading zeros (01 … 10) when the
+  series reaches 10; live preview of old → new names. Names are changed in two steps (hidden temporary names first),
+  so shifting or swapping numbers never overwrites a file; a name used by another file stops it before anything
+  changes; Undo rename puts every old name back. Test switches: `--series <file>` (repeat) `--series-name`,
+  `--series-start`, `--series-pad`, `--undo-after`.
+- **Hover magnifier**: with the mouse over a photo in the preview, it shows 4× larger, following the mouse inside
+  the same rounded box (the spot under the pointer stays under it); the preview loads more detail so it stays
+  sharp. Photos only, not PDF pages.
+- **Set as Desktop Wallpaper**: right-click a photo (list, icons, a favorite) or the big preview. It fills every
+  screen. Nour Files keeps its own copy in `Wallpapers/` (only the current one), so moving, renaming or deleting the
+  original later never blanks the desktop. Test switch `--wallpaper-test <photo>` makes the copy only.
 - **Folder colors**: right-click a folder (list, icons, sidebar, tab, favorite) ▸ Color…, or Color… in the
   strip / File menu. Color Studio: the five Nour palettes, recent colors, any color (field + hue slider), hex
   code; No color removes it. Kept in folder-colors.json (follows renames and moves); nothing is written into
@@ -132,6 +145,10 @@ Details: `nobara/INSTALL ON NOBARA.txt`. Remove with `--uninstall` (keeps favori
 - **Move to Trash** uses the desktop Trash; "Put back" in the status line undoes it.
 - **Search ▸ This PC** walks the home folder and connected drives (no Spotlight on Linux).
 - **Show in Folder** opens Dolphin with the file selected.
+- **Rename in a series** and the **4× hover magnifier** work the same as on the Mac (F2 on several items opens
+  the series dialog).
+- **Set as Desktop Wallpaper** (right-click a photo or the preview) uses KDE's `plasma-apply-wallpaperimage` (all
+  screens; GNOME's gsettings elsewhere), from Nour Files' own copy in `~/.local/share/nour-files/wallpapers`.
 - Keys: Ctrl instead of ⌘; Ctrl+drag copies; Alt+Left/Right/Up go back / forward / up; F2 rename; Delete = Trash;
   Ctrl+T / Ctrl+W tabs; Ctrl+Tab next tab; Page Up / Page Down turn PDF pages; Ctrl+Z undoes a move or trash.
   All menus are under the ⋯ button (no menu bar).

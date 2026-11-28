@@ -14,7 +14,7 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
 RESULTS: list[tuple[bool, str]] = []
@@ -113,6 +113,14 @@ def run(app, out: Path) -> int:
     (out / "xdg-sys/applications/nourtest-viewer.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=Nour Test Viewer\nExec=true %U\nMimeType=text/plain;application/pdf;\n",
         encoding="utf-8")
+    # a stand-in for KDE's wallpaper tool: it only writes down which picture it was given
+    fake_bin = out / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    (fake_bin / "plasma-apply-wallpaperimage").write_text(
+        f'#!/bin/sh\nprintf "%s" "$1" > "{out / "wallpaper-set.txt"}"\n', encoding="utf-8")
+    (fake_bin / "plasma-apply-wallpaperimage").chmod(0o755)
+    (out / "wallpaper-set.txt").unlink(missing_ok=True)
+    os.environ["PATH"] = f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"
     files = out / "files"
     data = out / "data"
     shutil.rmtree(data, ignore_errors=True)
@@ -341,6 +349,103 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
           "“Always open .txt with…” sets the default for the whole desktop (mimeapps.list)")
     argv = apps._argv(editor, [txt])
     check(argv == [["true", txt]], "The app's command line gets the file")
+
+    # --- Set as Desktop Wallpaper (right-click on a photo, on the preview, on a favorite)
+    photo = f"{F}/R40 render.jpg"
+    win.load_folder()
+    win.canvas.select([photo])
+    titles = lambda menu: [a.text() for a in menu.actions() if not a.isSeparator()]  # noqa: E731
+    item_menu = win.build_item_menu([photo], photo)
+    check("Set as Desktop Wallpaper" in titles(item_menu), "Right-click on a photo offers “Set as Desktop Wallpaper”")
+    check("Set as Desktop Wallpaper" not in titles(win.build_item_menu([f"{F}/notes.txt"])),
+          "…but not on a text file")
+    wait_until(lambda: win.preview.current is not None and win.preview.current.path == photo, 3000)
+    preview_menu = win.build_preview_menu(win.preview.current)
+    check("Set as Desktop Wallpaper" in titles(preview_menu), "Right-click on the photo preview offers it too")
+    check("Set as Desktop Wallpaper" in titles(win.build_favorite_menu([photo])), "…and on a photo favorite")
+    for menu, name in ((item_menu, "16 photo right-click menu.png"), (preview_menu, "17 preview right-click menu.png")):
+        menu.adjustSize()
+        menu.grab().save(str(shots / name))
+    win.set_wallpaper(photo)
+    record = out / "wallpaper-set.txt"
+    check(wait_until(lambda: idle() and record.exists(), 10000), "Set as Desktop Wallpaper hands the picture to KDE")
+    given = Path(record.read_text(encoding="utf-8")) if record.exists() else Path("/missing")
+    check(given.parent == apps.wallpaper_folder() and given.read_bytes() == Path(photo).read_bytes(),
+          "…as Nour Files' own copy, so moving the original later can't blank the desktop")
+    check("is now your desktop wallpaper" in win.status_label.text(), "…and says so in the status line")
+    win.set_wallpaper(f"{F}/Site photo.png")
+    wait_until(lambda: idle() and "Site photo" in record.read_text(encoding="utf-8"), 10000)
+    check(len(list(apps.wallpaper_folder().iterdir())) == 1, "Only the current wallpaper copy is kept")
+
+    # --- Rename in a series (right-click on several items)
+    sdir = files / "series"
+    sdir.mkdir()
+    for i in range(1, 11):
+        make_photo(sdir / f"IMG_20{i:02d}.jpg", 120, 80, i * 30, str(i))
+    (sdir / "IMG_2011.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
+    win.go(str(sdir))
+    keys = [e.key for e in win.canvas.flat]
+    check(f"Rename {len(keys)} Items in a Series…" in titles(win.build_item_menu(keys, keys[0])),
+          "Right-click on several files offers “Rename 11 Items in a Series…”")
+    check("Rename…" in titles(win.build_item_menu(keys[:1], keys[0])), "…and plain “Rename…” for one file")
+    sd = dialogs.SeriesDialog(win, keys)
+    check(sd.field.text() == "IMG", "The series dialog suggests the shared name (“IMG”)")
+    sd.field.setText("Lobby")
+    sd.pad.setChecked(True)
+    sd.show()
+    shot("18 rename in a series.png", sd)
+    planned = sd.plan()
+    shown_first = sd.rows.itemAtPosition(0, 2).widget().text() if sd.rows.itemAtPosition(0, 2) else ""
+    sd.close()
+    check(shown_first == "Lobby 01.jpg", f"The preview shows the leading zeros too (“{shown_first}”)")
+    check(os.path.basename(planned[0][1]) == "Lobby 01.jpg" and os.path.basename(planned[-1][1]) == "Lobby 11.pdf",
+          "Preview: “Lobby 01.jpg” … “Lobby 11.pdf” (each keeps its own type, leading zeros on)")
+    win.canvas.select(keys)
+    win.rename_series(keys, "Lobby", 1, True)
+    names = sorted(os.listdir(sdir))
+    check(names == [f"Lobby {i:02d}.jpg" for i in range(1, 11)] + ["Lobby 11.pdf"], "All 11 renamed in one go, in list order")
+    win.undo_last()
+    check(sorted(os.listdir(sdir)) == [f"IMG_20{i:02d}.jpg" for i in range(1, 11)] + ["IMG_2011.pdf"],
+          "Undo rename puts every old name back")
+    # names that shift by one (1→2, 2→3) must not overwrite each other
+    (sdir / "IMG_2001.jpg").rename(sdir / "Lobby 1.jpg")
+    (sdir / "IMG_2002.jpg").rename(sdir / "Lobby 2.jpg")
+    first_bytes = (sdir / "Lobby 1.jpg").read_bytes()
+    win.load_folder()
+    win.rename_series([str(sdir / "Lobby 1.jpg"), str(sdir / "Lobby 2.jpg")], "Lobby", 2, False)
+    check((sdir / "Lobby 2.jpg").read_bytes() == first_bytes and (sdir / "Lobby 3.jpg").exists()
+          and not (sdir / "Lobby 1.jpg").exists(), "Shifting numbers (1→2, 2→3) never overwrites a file")
+    plan = ops.series_plan([str(sdir / "IMG_2003.jpg")] + [str(sdir / "IMG_2004.jpg")], "Lobby", 2, False)
+    check(ops.series_clash(plan) == "Lobby 2.jpg", "A name used by another file is caught before anything changes")
+    win.go(F)
+
+    # --- 4× magnifier when the mouse is over the photo preview
+    from PySide6.QtCore import QPointF as _QPF
+    from PySide6.QtGui import QEnterEvent, QMouseEvent as _QME
+    win.canvas.select([photo])
+    wait_until(lambda: win.preview.stage.pixmap is not None, 5000)
+    stage = win.preview.stage
+    spot = _QPF(stage.width() * 0.7, stage.height() * 0.4)
+    QApplication.sendEvent(stage, QEnterEvent(spot, stage.mapToGlobal(spot), stage.mapToGlobal(spot)))
+    QApplication.sendEvent(stage, _QME(_QME.Type.MouseMove, spot, stage.mapToGlobal(spot), Qt.MouseButton.NoButton,
+                                       Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    check(wait_until(lambda: abs(stage.zoom - 4.0) < 0.01, 3000) and stage.hover == spot,
+          "The mouse over a photo preview magnifies it 4×, around the pointer")
+    stage.grab().save(str(shots / "19 hover magnifier.png"))
+    QApplication.sendEvent(stage, QEvent(QEvent.Type.Leave))
+    check(wait_until(lambda: stage.zoom == 1.0, 3000), "Moving the mouse away shows the whole photo again")
+    win.canvas.select([pdf])
+    wait_until(lambda: win.preview.pdf_pages > 0, 5000)
+    check(not win.preview.stage.zoomable, "PDF pages are not magnified (only photos)")
+    from .thumbs import Thumbs
+    tc = Thumbs()
+    tc.budget = 3 * 100 * 100 * 4
+    for i in range(6):
+        im = QImage(100, 100, QImage.Format.Format_RGB32)
+        im.fill(QColor("grey"))
+        tc._done(f"/nour-test/{i}.jpg", 96, im)
+    check(tc.bytes <= tc.budget and len(tc.cache) == 3,
+          "Big preview pictures stay within the memory budget (oldest ones are let go)")
 
     # --- folder colour
     win.set_folder_color("#2563EB", [f"{F}/Project A"])

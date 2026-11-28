@@ -26,6 +26,7 @@ struct DialogHost: View {
         case .combinePDF: return "combine"
         case .newFolder: return "new"
         case .rename(let u): return "rename" + u.path
+        case .renameSeries: return "series"
         case .welcome: return "welcome"
         case .about: return "about"
         }
@@ -41,6 +42,8 @@ struct DialogCard: View {
     @State private var owDefault: URL?
     @State private var owApp: URL?
     @State private var owAlways = false
+    @State private var seriesStart = "1"
+    @State private var seriesPad = false
     @State private var offset: CGSize = .zero
     @State private var dragStart: CGSize?
     @FocusState private var fieldFocused: Bool
@@ -99,6 +102,7 @@ struct DialogCard: View {
             case .combinePDF: text = "\(AppModel.todayStamp) Combined"
             case .newFolder: text = "New Folder"
             case .rename(let u): text = u.lastPathComponent
+            case .renameSeries(let u): text = m.suggestedSeriesName(m.inListOrder(u))
             default: break
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { fieldFocused = true }
@@ -121,6 +125,7 @@ struct DialogCard: View {
         case .combinePDF: return "Nour Files  /  One PDF"
         case .newFolder: return "Nour Files  /  New folder"
         case .rename: return "Nour Files  /  Rename"
+        case .renameSeries: return "Nour Files  /  Rename in a series"
         case .welcome: return "Nour Files  /  Welcome"
         case .about: return "Nour Files  /  About"
         }
@@ -133,6 +138,9 @@ struct DialogCard: View {
         case .combinePDF(let u): return "One PDF from \(u.count) file\(u.count == 1 ? "" : "s")."
         case .newFolder: return "A new folder."
         case .rename: return "A better name."
+        case .renameSeries(let u):
+            let start = Int(seriesStart) ?? 1
+            return "One name, numbered \(start) to \(start + u.count - 1)."
         case .welcome: return "All your folders, one calm place."
         case .about: return "Nour Files V1.0"
         }
@@ -222,6 +230,8 @@ struct DialogCard: View {
                     Text("Favorites follow the new name.").font(NFont.ui(11.5)).foregroundStyle(m.p.muted)
                 }
             }
+        case .renameSeries(let urls):
+            seriesContent(m.inListOrder(urls))
         case .welcome:
             VStack(alignment: .leading, spacing: 10) {
                 bullet("star", "Favorites", "Star any folder and it stays one click away, listed as cards or a list.")
@@ -253,6 +263,75 @@ struct DialogCard: View {
             .background(RoundedRectangle(cornerRadius: m.p.r(11), style: .continuous).fill(m.p.surface))
             .overlay(RoundedRectangle(cornerRadius: m.p.r(11), style: .continuous)
                 .strokeBorder(fieldFocused ? m.p.accentBorder : m.p.border, lineWidth: fieldFocused ? 1.5 : 1.2))
+    }
+
+    /// Rename in a series: name, start number, leading zeros, and a preview of old → new names.
+    private func seriesContent(_ list: [URL]) -> some View {
+        let start = Int(seriesStart) ?? 1
+        let last = start + list.count - 1
+        let plan = m.seriesPlan(list, base: text, start: start, pad: seriesPad)
+        let clash = m.seriesClash(plan)
+        let rows: [(String, String)?] = {
+            let pairs = plan.map { Optional(($0.from.lastPathComponent, $0.to.lastPathComponent)) }
+            return pairs.count <= 6 ? pairs : Array(pairs.prefix(4)) + [nil] + [pairs.last!]
+        }()
+        let digits = String(last).count
+        let sample = (1...2).map { String(repeating: "0", count: max(0, digits - 1)) + String($0) }.joined(separator: ", ")
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("\(list.count) items, numbered in the order of the list. Each keeps its own type (.jpg, .pdf…).")
+                .font(NFont.ui(12.5)).foregroundStyle(m.p.muted).fixedSize(horizontal: false, vertical: true)
+            SectionLabel(text: "Name").padding(.top, 4)
+            field
+            HStack(spacing: 16) {
+                HStack(spacing: 8) {
+                    Text("Start at").font(NFont.ui(13)).foregroundStyle(m.p.text)
+                    TextField("", text: $seriesStart)
+                        .textFieldStyle(.plain).font(NFont.ui(13.5).monospacedDigit()).foregroundStyle(m.p.text)
+                        .multilineTextAlignment(.center)
+                        .onSubmit { performMain() }
+                        .frame(width: 56, height: 32)
+                        .background(RoundedRectangle(cornerRadius: m.p.r(9), style: .continuous).fill(m.p.surface))
+                        .overlay(RoundedRectangle(cornerRadius: m.p.r(9), style: .continuous).strokeBorder(m.p.border, lineWidth: 1.2))
+                }
+                if last >= 10 {
+                    Toggle(isOn: $seriesPad) {
+                        Text("Leading zeros (\(sample) … \(last))").font(NFont.ui(13)).foregroundStyle(m.p.text)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+            SectionLabel(text: "Preview").padding(.top, 6)
+            VStack(alignment: .leading, spacing: 4) {
+                if plan.isEmpty {
+                    Text("Type a name above.").font(NFont.ui(12.5)).foregroundStyle(m.p.muted)
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    if let row {
+                        HStack(spacing: 8) {
+                            Text(row.0).font(NFont.ui(12)).foregroundStyle(m.p.muted)
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(m.p.muted)
+                            Text(row.1).font(NFont.ui(12.5, .semibold)).foregroundStyle(m.p.text)
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        Text("…").font(NFont.ui(12)).foregroundStyle(m.p.muted).padding(.leading, 2)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: m.p.r(11)).fill(m.p.inset))
+            if let clash {
+                Label("“\(clash)” is already used by another file here · choose another name or start number",
+                      systemImage: "exclamationmark.triangle")
+                    .font(NFont.ui(12)).foregroundStyle(m.p.text)
+            } else {
+                Text("Undo rename in the status line puts every old name back.").font(NFont.ui(11.5)).foregroundStyle(m.p.muted)
+            }
+        }
     }
 
     private func bullet(_ icon: String, _ title: String, _ text: String) -> some View {
@@ -290,6 +369,7 @@ struct DialogCard: View {
         case .combinePDF: return "Create PDF"
         case .newFolder: return "Create folder"
         case .rename: return "Rename"
+        case .renameSeries(let u): return "Rename \(u.count)"
         case .welcome: return "Allow my folders"
         case .about: return "Close"
         }
@@ -301,7 +381,7 @@ struct DialogCard: View {
         case .folderColor: return "paintpalette"
         case .combinePDF: return "doc.richtext"
         case .newFolder: return "plus"
-        case .rename: return "pencil"
+        case .rename, .renameSeries: return "pencil"
         case .welcome: return "lock.open"
         case .about: return "checkmark"
         }
@@ -343,6 +423,13 @@ struct DialogCard: View {
         case .rename(let u):
             m.dialog = nil
             m.rename(u, to: text)
+        case .renameSeries(let urls):
+            let list = m.inListOrder(urls)
+            let start = Int(seriesStart) ?? 1
+            guard !m.seriesPlan(list, base: text, start: start, pad: seriesPad).isEmpty else { return }
+            if m.seriesClash(m.seriesPlan(list, base: text, start: start, pad: seriesPad)) != nil { return }
+            m.dialog = nil
+            m.renameSeries(list, base: text, start: start, pad: seriesPad)
         case .welcome:
             m.requestAccess()
         case .about:

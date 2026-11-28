@@ -67,6 +67,7 @@ enum DialogKind: Equatable {
     case combinePDF([URL])
     case newFolder
     case rename(URL)
+    case renameSeries([URL])
     case welcome
     case about
 }
@@ -101,6 +102,7 @@ struct BrowseTab: Identifiable, Equatable {
 struct UndoStep {
     let label: String
     let pairs: [(from: URL, to: URL)]
+    var twoPhase = false      // a series rename: put all old names back at once
 }
 
 /// Reads file URLs out of a drag and drop.
@@ -183,7 +185,7 @@ final class AppModel: ObservableObject {
     weak var window: NourWindow?
 
     private(set) var index: [URL: Int] = [:]
-    private var pendingSelect: [URL] = []
+    var pendingSelect: [URL] = []
     private var infoPending = Set<String>()
     private var watcher: DispatchSourceFileSystemObject?
     private var reloadWork: DispatchWorkItem?
@@ -1218,6 +1220,15 @@ final class AppModel: ObservableObject {
 
     func undoLast() {
         guard let step = undoStep else { return }
+        if step.twoPhase {
+            let back = moveTwoPhase(step.pairs.map { (from: $0.to, to: $0.from) })
+            undoStep = nil
+            status = back.failed.isEmpty ? "Put back the old names of \(back.done.count) items"
+                                         : "Put back \(back.done.count) names · \(back.failed.count) could not: \(back.failed[0])"
+            pendingSelect = back.done.map(\.to)
+            load()
+            return
+        }
         let list = step.pairs
         var back = 0
         for (from, to) in list where !FileManager.default.fileExists(atPath: from.path) {

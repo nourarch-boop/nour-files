@@ -221,6 +221,7 @@ struct FavoriteMenu: View {
         }
         Button("Show in Browse") { m.showInBrowse(url) }
         Button("Quick Look") { if !m.selection.contains(url) { m.selection = [url] }; m.quickLook() }
+        if m.canSetWallpaper(url) { Button("Set as Desktop Wallpaper") { m.setWallpaper(url) } }
         Divider()
         Button("Move Earlier") { m.moveFavorite(url, by: -1) }
         Button("Move Later") { m.moveFavorite(url, by: 1) }

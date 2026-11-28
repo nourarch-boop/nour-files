@@ -96,6 +96,7 @@ struct SinglePreview: View {
             .clipShape(RoundedRectangle(cornerRadius: m.p.r(14), style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: m.p.r(14), style: .continuous).strokeBorder(m.p.border, lineWidth: 1))
             .onTapGesture(count: 2) { if !isCurrentFolder && !isPDF { m.quickLook() } }
+            .contextMenu { PreviewMenu(item: item, isCurrentFolder: isCurrentFolder) }
     }
 
     private var details: some View {
@@ -209,9 +210,7 @@ struct PreviewCanvas: View {
             switch item.category {
             case .image:
                 GeometryReader { g in
-                    ThumbView(url: item.url, size: max(g.size.width - 24, 10), height: max(g.size.height - 24, 10))
-                        .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
-                        .frame(width: g.size.width, height: g.size.height)
+                    HoverZoomImage(url: item.url, box: g.size)
                 }
             case .folder:
                 FolderPreview(url: item.url)
@@ -594,5 +593,36 @@ enum Metadata {
             }
         }
         return "\(Fmt.size(total))  ·  \(files) file\(files == 1 ? "" : "s") in all"
+    }
+}
+
+
+/// The photo in the preview. While the mouse is over it, it shows 4× larger, following the mouse:
+/// the spot under the pointer stays under the pointer, inside the same rounded box.
+struct HoverZoomImage: View {
+    let url: URL
+    let box: CGSize
+    static let zoom: CGFloat = 4
+    @State private var point: CGPoint?
+
+    var body: some View {
+        ThumbView(url: url, size: max(box.width - 24, 10), height: max(box.height - 24, 10), loadScale: Self.zoom)
+            .shadow(color: .black.opacity(point == nil ? 0.14 : 0), radius: 4, y: 2)
+            .frame(width: box.width, height: box.height)
+            .scaleEffect(point == nil ? 1 : Self.zoom, anchor: anchor)
+            .animation(.easeOut(duration: 0.16), value: point == nil)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): point = p
+                case .ended: point = nil
+                }
+            }
+            .onChange(of: url) { _, _ in point = nil }
+    }
+
+    private var anchor: UnitPoint {
+        guard let p = point, box.width > 0, box.height > 0 else { return .center }
+        return UnitPoint(x: min(max(p.x / box.width, 0), 1), y: min(max(p.y / box.height, 0), 1))
     }
 }

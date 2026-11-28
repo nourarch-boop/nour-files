@@ -187,6 +187,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { m.dropFiles([src], into: m.currentFolder, copy: false, useDragging: false) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { print("TEST move here: \(m.status)"); fflush(stdout) }
         }
+        if !o.series.isEmpty {   // rename these in a series (tests); --undo-after puts the old names back
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                m.renameSeries(m.inListOrder(o.series), base: o.seriesName ?? m.suggestedSeriesName(o.series), start: o.seriesStart, pad: o.seriesPad)
+                print("TEST series: \(m.status) | undo: \(m.undoStep?.label ?? "none")"); fflush(stdout)
+            }
+            if o.undoAfter {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { m.undoLast(); print("TEST series undo: \(m.status)"); fflush(stdout) }
+            }
+        }
+        if let w = o.wallpaperTest {   // makes the wallpaper copy only; the real desktop is left alone
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { m.setWallpaper(w, apply: false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { print("TEST wallpaper: \(m.status)"); fflush(stdout) }
+        }
         if let z = o.unzip {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { m.unzip([z]) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { print("TEST unzip: \(m.status)"); fflush(stdout) }
@@ -325,8 +338,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileMenu.addItem(item("Remove from Favorites", "", enabled: { m.orderedSelection.contains(where: m.isFavorite) }) {
             m.removeFavorites(m.orderedSelection) })
         fileMenu.addItem(.separator())
-        fileMenu.addItem(item("Rename…", "", enabled: { m.selection.count == 1 && m.workspace == .browse }) {
-            if let u = m.selection.first { m.dialog = .rename(u) } })
+        fileMenu.addItem(item("Rename…", "", enabled: { !m.selection.isEmpty && m.workspace == .browse }) {
+            let sel = m.orderedSelection
+            if sel.count > 1 { m.dialog = .renameSeries(sel) } else if let u = sel.first { m.dialog = .rename(u) } })
         fileMenu.addItem(item("Move to Trash", "\u{8}", enabled: { !m.selection.isEmpty && m.workspace == .browse }) {
             m.trash(m.orderedSelection) })
         fileMenu.addItem(.separator())

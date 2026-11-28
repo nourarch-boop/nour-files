@@ -137,6 +137,75 @@ def undo_moves(pairs: list[tuple[str, str]]) -> dict:
     return {"back": back, "failed": failed}
 
 
+# ---------------------------------------------------------------- rename in a series
+
+def series_plan(paths: list[str], base: str, start: int, pad: bool) -> list[tuple[str, str]]:
+    """'Lobby 1.jpg', 'Lobby 2.png' … in the given order; each keeps its own type."""
+    base = sanitize(base)
+    if not base or not paths:
+        return []
+    digits = len(str(start + len(paths) - 1))
+    plan = []
+    for i, path in enumerate(paths):
+        n = start + i
+        number = str(n).zfill(digits) if pad else str(n)
+        ext = "" if os.path.isdir(path) else os.path.splitext(path)[1]
+        plan.append((path, os.path.join(os.path.dirname(path), f"{base} {number}{ext}")))
+    return plan
+
+
+def series_clash(plan: list[tuple[str, str]]) -> str | None:
+    """A new name already used by a file that is not being renamed (it would be overwritten)."""
+    moving = {os.path.abspath(a) for a, _ in plan}
+    targets = [os.path.abspath(b) for _, b in plan]
+    if len(set(targets)) != len(targets):
+        return os.path.basename(targets[0])
+    for _, b in plan:
+        if os.path.lexists(b) and os.path.abspath(b) not in moving:
+            return os.path.basename(b)
+    return None
+
+
+def suggested_series_name(paths: list[str]) -> str:
+    """What the names share ('IMG_2034', 'IMG_2051' → 'IMG'), else the folder's name."""
+    stems = [os.path.basename(p) if os.path.isdir(p) else os.path.splitext(os.path.basename(p))[0] for p in paths]
+    prefix = os.path.commonprefix([s.lower() for s in stems]) if stems else ""
+    prefix = stems[0][:len(prefix)] if stems else ""
+    trimmed = prefix.strip("0123456789 _-.(#")
+    if len(trimmed) >= 2:
+        return trimmed
+    folder = os.path.basename(os.path.dirname(paths[0])) if paths else ""
+    return folder or "Series"
+
+
+def move_two_phase(plan: list[tuple[str, str]]) -> dict:
+    """Rename several items at once: each first goes to a hidden temporary name, so names can be swapped or
+    shifted (1→2, 2→3…) without one file overwriting another. Returns done pairs and the steps taken."""
+    staged, failed = [], []
+    for src, dst in plan:
+        temp = os.path.join(os.path.dirname(src), f".nour-rename-{uuid.uuid4().hex[:8]}-{os.path.basename(src)}")
+        try:
+            os.rename(src, temp)
+            staged.append((src, temp, dst))
+        except OSError as exc:
+            failed.append(f"{os.path.basename(src)}: {exc.strerror or exc}")
+    done, steps = [], []
+    for src, temp, dst in staged:
+        try:
+            if os.path.lexists(dst):
+                raise FileExistsError(f"“{os.path.basename(dst)}” is taken")
+            os.rename(temp, dst)
+            done.append((src, dst))
+            steps.append((src, temp, dst))
+        except OSError as exc:
+            try:
+                os.rename(temp, src)
+            except OSError:
+                pass
+            failed.append(f"{os.path.basename(src)}: {exc.strerror or exc}")
+    return {"done": done, "steps": steps, "failed": failed}
+
+
 # ---------------------------------------------------------------- trash
 
 def trash(paths: list[str]) -> dict:

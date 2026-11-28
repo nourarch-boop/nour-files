@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -328,3 +330,64 @@ def reveal(paths: list[str]) -> None:
             return
     folder = paths[0] if paths and os.path.isdir(paths[0]) else os.path.dirname(paths[0]) if paths else str(Path.home())
     open_default([folder])
+
+
+# ---------------------------------------------------------------- desktop wallpaper
+
+WALLPAPER_EXTS = {"jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff", "jxl", "avif", "heic", "heif"}
+
+
+def can_wallpaper(path: str) -> bool:
+    return os.path.isfile(path) and os.path.splitext(path)[1].lstrip(".").lower() in WALLPAPER_EXTS
+
+
+def wallpaper_folder() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nour-files" / "wallpapers"
+
+
+def set_wallpaper(path: str) -> str:
+    """Put the photo on the desktop (every screen). Nour Files keeps its own copy, so moving, renaming or deleting
+    the original later never blanks the desktop. Returns the desktop's name; raises OSError when it can't."""
+    folder = wallpaper_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{time.strftime('%Y.%m.%d_%H.%M.%S')} {os.path.basename(path)}"
+    shutil.copy2(path, target)
+    try:
+        how = _apply_wallpaper(str(target))
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    for old in folder.iterdir():  # older copies are no longer shown anywhere
+        if old != target and old.is_file():
+            old.unlink(missing_ok=True)
+    return how
+
+
+def _run_ok(argv: list[str]) -> bool:
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=20, env=clean_env()).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _apply_wallpaper(target: str) -> str:
+    uri = Path(target).as_uri()
+    exe = shutil.which("plasma-apply-wallpaperimage")          # KDE Plasma's own tool (all screens)
+    if exe and _run_ok([exe, target]):
+        return "KDE Plasma"
+    script = ("var all = desktops(); for (var i = 0; i < all.length; i++) { var d = all[i]; "
+              "d.wallpaperPlugin = 'org.kde.image'; d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; "
+              f"d.writeConfig('Image', {json.dumps(uri)}); }}")
+    for name in ("qdbus6", "qdbus-qt6", "qdbus"):
+        exe = shutil.which(name)
+        if exe and _run_ok([exe, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", script]):
+            return "KDE Plasma"
+    exe = shutil.which("dbus-send")
+    if exe and _run_ok([exe, "--session", "--type=method_call", "--dest=org.kde.plasmashell", "/PlasmaShell",
+                        "org.kde.PlasmaShell.evaluateScript", "string:" + script]):
+        return "KDE Plasma"
+    exe = shutil.which("gsettings")                             # GNOME and its cousins
+    if exe and _run_ok([exe, "set", "org.gnome.desktop.background", "picture-uri", uri]):
+        _run_ok([exe, "set", "org.gnome.desktop.background", "picture-uri-dark", uri])
+        return "GNOME"
+    raise OSError("this desktop does not let apps change the wallpaper")

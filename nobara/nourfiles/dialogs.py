@@ -6,10 +6,11 @@ import os
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QConicalGradient, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget)
 
-from . import VERSION, apps, look
+from . import VERSION, apps, look, ops
 
 PALETTES = [
     ("Architectural", ["#E11D48", "#EA580C", "#D97706", "#CA8A04", "#16A34A", "#0D9488", "#0284C7", "#2563EB",
@@ -148,6 +149,112 @@ class WelcomeDialog(NourDialog):
             label.setWordWrap(True)
             label.setFont(look.ui(13))
             self.body.addWidget(label)
+
+
+# ---------------------------------------------------------------- Rename in a series
+
+class SeriesDialog(NourDialog):
+    """One name for all the selected items, numbered in the order of the list, with a live preview."""
+
+    def __init__(self, parent, paths: list[str]):
+        super().__init__(parent, "Rename in a series", "", f"Rename {len(paths)}", "pencil", width=500)
+        self.paths = paths
+        intro = look.MutedLabel(f"{len(paths)} items, numbered in the order of the list. "
+                                "Each keeps its own type (.jpg, .pdf…).", 12)
+        intro.setWordWrap(True)
+        self.body.addWidget(intro)
+        self.body.addWidget(look.SectionLabel("Name"))
+        self.field = QLineEdit(ops.suggested_series_name(paths))
+        self.field.setFont(look.ui(14))
+        self.field.setMinimumHeight(34)
+        self.field.selectAll()
+        self.body.addWidget(self.field)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        start_label = QLabel("Start at")
+        start_label.setFont(look.ui(13))
+        self.start = QLineEdit("1")
+        self.start.setValidator(QIntValidator(0, 999999, self))
+        self.start.setFixedWidth(64)
+        self.start.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pad = QCheckBox()
+        self.pad.setFont(look.ui(13))
+        row.addWidget(start_label)
+        row.addWidget(self.start)
+        row.addSpacing(14)
+        row.addWidget(self.pad)
+        row.addStretch(1)
+        self.body.addLayout(row)
+        self.body.addWidget(look.SectionLabel("Preview"))
+        self.preview = QFrame()
+        self.preview.setObjectName("inset")
+        self.preview.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.rows = QGridLayout(self.preview)
+        self.rows.setContentsMargins(12, 10, 12, 10)
+        self.rows.setHorizontalSpacing(10)
+        self.rows.setVerticalSpacing(4)
+        self.body.addWidget(self.preview)
+        self.note = look.MutedLabel("", 12)
+        self.note.setWordWrap(True)
+        self.body.addWidget(self.note)
+        for w in (self.field, self.start):
+            w.textChanged.connect(self.refresh)
+        self.pad.toggled.connect(self.refresh)
+        self.refresh()
+        self.field.setFocus()
+
+    def values(self) -> tuple[str, int, bool]:
+        try:
+            start = int(self.start.text() or "1")
+        except ValueError:
+            start = 1
+        return self.field.text().strip(), start, self.pad.isChecked() and not self.pad.isHidden()
+
+    def plan(self) -> list[tuple[str, str]]:
+        name, start, pad = self.values()
+        return ops.series_plan(self.paths, name, start, pad)
+
+    def refresh(self) -> None:
+        name, start, pad = self.values()
+        last = start + len(self.paths) - 1
+        self.headline.setText(f"One name, numbered {start} to {last}.")
+        digits = len(str(last))
+        self.pad.setVisible(last >= 10)
+        self.pad.setText(f"Leading zeros ({'1'.zfill(digits)}, {'2'.zfill(digits)} … {last})")
+        plan = self.plan()
+        look.clear_layout(self.rows)
+        shown = plan if len(plan) <= 6 else plan[:4] + [None] + plan[-1:]
+        fm_old = QLabel().fontMetrics()
+        for r, pair in enumerate(shown):
+            if pair is None:
+                dots = QLabel("…")
+                dots.setStyleSheet(f"color: {look.p.hex['muted']};")
+                self.rows.addWidget(dots, r, 0)
+                continue
+            old = QLabel(fm_old.elidedText(os.path.basename(pair[0]), Qt.TextElideMode.ElideMiddle, 190))
+            old.setFont(look.ui(12))
+            old.setStyleSheet(f"color: {look.p.hex['muted']};")
+            arrow = QLabel("→")
+            arrow.setStyleSheet(f"color: {look.p.hex['muted']};")
+            new = QLabel(os.path.basename(pair[1]))
+            new.setFont(look.ui(12.5, look.SEMI))
+            self.rows.addWidget(old, r, 0)
+            self.rows.addWidget(arrow, r, 1)
+            self.rows.addWidget(new, r, 2)
+        self.rows.setColumnStretch(0, 1)
+        self.rows.setColumnStretch(2, 1)
+        if not plan:
+            hint = QLabel("Type a name above.")
+            hint.setStyleSheet(f"color: {look.p.hex['muted']};")
+            self.rows.addWidget(hint, 0, 0)
+        clash = ops.series_clash(plan) if plan else None
+        if clash:
+            self.note.setText(f"⚠  “{clash}” is already used by another file here · choose another name or start number")
+            self.note.setStyleSheet(f"color: {look.p.hex['text']};")
+        else:
+            self.note.setText("Undo rename in the status line puts every old name back.")
+            self.note.setStyleSheet(f"color: {look.p.hex['muted']};")
+        self.ok_btn.setEnabled(bool(plan) and not clash)
 
 
 # ---------------------------------------------------------------- Open With…
