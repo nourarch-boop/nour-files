@@ -36,6 +36,41 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   so shifting or swapping numbers never overwrites a file; a name used by another file stops it before anything
   changes; Undo rename puts every old name back. Test switches: `--series <file>` (repeat) `--series-name`,
   `--series-start`, `--series-pad`, `--undo-after`.
+- **OneDrive actions** (Mac): for files and folders inside `~/Library/CloudStorage/OneDrive…`, the right-click menu
+  has Share…, Copy Link, View Online, Version History, Always Keep on This Device and Free Up Space, like Finder.
+  macOS lets only Finder run OneDrive's File Provider actions (an app's request is cut off by fileproviderd), so Nour
+  Files asks Finder: it shows the item in Finder, opens Finder's right-click menu on it through Accessibility and presses
+  OneDrive's item. OneDrive's own window then opens. When that window closes (you shared, or cancelled), the Finder
+  window Nour Files opened is closed again (never one that was already open) and Nour Files comes back to the front.
+  Needs Accessibility once (System Settings ▸ Privacy & Security). Code: `Sources/OneDrive.swift`. Not on Nobara
+  (OneDrive has no Linux app).
+- **Floating action dock**: the actions for the selection (or for this folder when nothing is selected) sit in one
+  rounded panel floating over the bottom of the list, always on one row: full names when there is room, then short
+  names, tight short names, icons only, and smaller icons (names in the tooltips). At its right end one size slider
+  sets the size of the files and folders above: tiles in icon view, rows in list view, cards on Favorites
+  (settings iconSize / listSize / favCardSize). The list leaves room under its last row so the dock hides nothing.
+  The size slider is no longer in the top bar.
+- **Type to find**: with the file list in front, just type. A small search box appears in the title row and picks
+  the files and folders of the place you are in (never subfolders): first names that start with what you typed,
+  then names with a word that starts with it, then names that contain it, then names with those letters in that
+  order ("tpr" → "Technical Progress Report"). The best match is selected, the others get a dashed ring.
+  ↑ ↓ (or Tab) go through them, Return opens, Backspace removes a letter, Esc or 3 quiet seconds close the box.
+  Works on Favorites too. Test switch `--type <letters> [--type-step N]`.
+- **Sub folder guide**: search in a folder ("This folder only" or "+ subfolders"). If nothing is right in that
+  folder but there are matches further down, a small floating card pops up (top right, over the preview):
+  “plan” · not in Projects itself · 8 in 6 folders further down, then one row per folder that holds matches, nearest
+  first, with its count and its whole path from where you are (Projects › 2026 › Oystra › Renders). Click a row to
+  go straight there, or click a name in its path to go down one step: the card stays on top and follows you,
+  showing the paths from the new folder, until you reach the folder that holds the match — there the matches are
+  selected, the card says "Found · here, in Renders" and closes by itself. Esc or × closes the card (the search
+  stays); another tab, Favorites, a folder outside the one you started in, or clearing the search closes it too.
+  A wrong turn shows "This way has no matches" with Back. Drag the card by its top. Looking happens in the
+  background, nearest folders first, and restarts with every letter you type; it goes 12 levels down and stops after
+  6 seconds or 40,000 folders (the card says so); the nearest 12 folders are listed and the card says how many there
+  are in all. Mac `Sources/FolderGuide.swift`, Nobara `nobara/nourfiles/guide.py`. Test switches `--print-guide` and
+  `--guide-script "step,row,esc"` (row / row2 = straight there, step = the first name on the first row's path, up /
+  back / esc / clear / tab / open:<name> / type:<words> / keys:<word> / click:x:y), `--lag-probe` (how late the
+  window answers while it looks, with the slow moments).
 - **Hover magnifier**: with the mouse over a photo in the preview, it shows 4× larger, following the mouse inside
   the same rounded box (the spot under the pointer stays under it); the preview loads more detail so it stays
   sharp. Photos only, not PDF pages.
@@ -114,6 +149,7 @@ Test switches (drive the same code the mouse and keys use): `--drop <file> --int
 Other options: `--search <text> --scope folder|subfolders|favorites|mac`, `--sort modified --desc`,
 `--group kind|date`, `--kind image`, `--theme photoshop`, `--welcome`, `--size 1480x920`, `--hit`.
 With `--print-window`, capture the window with `screencapture -x -o -l <window number> out.png`.
+Any run with `--data-dir` (or `--test-window`) opens on the Mac's built-in screen only and never takes the keyboard.
 
 ## Next
 
@@ -145,7 +181,7 @@ Details: `nobara/INSTALL ON NOBARA.txt`. Remove with `--uninstall` (keeps favori
 - **Move to Trash** uses the desktop Trash; "Put back" in the status line undoes it.
 - **Search ▸ This PC** walks the home folder and connected drives (no Spotlight on Linux).
 - **Show in Folder** opens Dolphin with the file selected.
-- **Rename in a series** and the **4× hover magnifier** work the same as on the Mac (F2 on several items opens
+- The **floating action dock** (Nobara `dock.py`), **Type to find**, **Rename in a series** and the **4× hover magnifier** work the same as on the Mac (F2 on several items opens
   the series dialog).
 - **Set as Desktop Wallpaper** (right-click a photo or the preview) uses KDE's `plasma-apply-wallpaperimage` (all
   screens; GNOME's gsettings elsewhere), from Nour Files' own copy in `~/.local/share/nour-files/wallpapers`.
@@ -169,7 +205,7 @@ QT_QPA_PLATFORM=offscreen python3 run.py --selftest /tmp/nf-test
 
 Makes a folder of test files, drives the same code the mouse and keys use (clicks, box selection, double-click,
 arrows, PDF pages, unzip zip + rar, zip, one PDF, cut & paste, drag onto a folder, undo, trash, Open With, colours,
-favorites reorder, tabs, search, Photoshop Style), saves pictures and `report.txt`. Settings, trash and app choices
+favorites reorder, tabs, search, the sub folder guide, Photoshop Style), saves pictures and `report.txt`. Settings, trash and app choices
 stay inside the test folder. Other switches: `--data-dir`, `--open`, `--select`, `--view`, `--workspace`,
 `--search` / `--scope`, `--theme photoshop`, `--expand`, `--pdf-steps N`, `--private-clipboard`,
 `--screenshot out.png --delay ms`, `--size 1400x880`.

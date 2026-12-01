@@ -29,6 +29,16 @@ def _card_bg(p: QPainter, r: QRectF, state: dict, radius: float, always: bool = 
     p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
 
 
+def _type_ring(p: QPainter, r: QRectF, state: dict, radius: float) -> None:
+    """Type to find: the other matches get a dashed ring."""
+    if state.get("typematch") and not state.get("selected"):
+        pen = QPen(look.p.accent_border, 1.3)
+        pen.setDashPattern([4, 3])
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius)
+
+
 def _fit(pm: QPixmap, box: QRectF) -> QRectF:
     w, h = pm.width() / pm.devicePixelRatio(), pm.height() / pm.devicePixelRatio()
     if w <= 0 or h <= 0:
@@ -81,6 +91,7 @@ class BrowseDelegate:
         if faded:
             p.setOpacity(0.42)
         _card_bg(p, r, state, look.p.r(14))
+        _type_ring(p, r, state, look.p.r(14))
         img = QRectF(r.left() + 10, r.top() + 10, r.width() - 20, r.width() * 0.60)
         if it.is_dir:
             glyphs.folder(p, img.adjusted(img.width() * 0.16, img.height() * 0.08, -img.width() * 0.16, -img.height() * 0.04),
@@ -100,7 +111,7 @@ class BrowseDelegate:
 
     # rows
     def row_height(self) -> float:
-        return 46.0 if self.ctx.searching() else 36.0
+        return max(46.0 if self.ctx.searching() else 36.0, self.ctx.list_size() + 12.0)
 
     def _columns(self, r: QRectF) -> dict:
         kind_w = 160 if r.width() > 720 else 0
@@ -116,7 +127,8 @@ class BrowseDelegate:
         if date_w:
             cols["date"] = QRectF(right - date_w, r.top(), date_w, r.height())
             right -= date_w + 10
-        cols["name"] = QRectF(r.left() + 44, r.top(), right - r.left() - 44, r.height())
+        gap = max(44.0, self.ctx.list_size() + 20.0)
+        cols["name"] = QRectF(r.left() + gap, r.top(), right - r.left() - gap, r.height())
         return cols
 
     def paint_list_header(self, p: QPainter, r: QRectF) -> None:
@@ -138,7 +150,9 @@ class BrowseDelegate:
         if faded:
             p.setOpacity(0.42)
         _card_bg(p, r.adjusted(0, 1, 0, -1), state, look.p.r(9))
-        icon_box = QRectF(r.left() + 10, r.center().y() - 13, 26, 26)
+        _type_ring(p, r.adjusted(0, 1, 0, -1), state, look.p.r(9))
+        s = max(22.0, float(self.ctx.list_size()))
+        icon_box = QRectF(r.left() + 10, r.center().y() - s / 2, s, s)
         if it.is_dir:
             glyphs.folder(p, icon_box.adjusted(1, 3, -1, -2), self.ctx.folder_color(it.path))
         else:
@@ -266,6 +280,7 @@ class FavoriteDelegate:
         if not fav.exists:
             p.setOpacity(0.6)
         _card_bg(p, r, state, look.p.r(16), always=True)
+        _type_ring(p, r, state, look.p.r(16))
         art = QRectF(r.left() + 8, r.top() + 8, r.width() - 16, r.width() * 0.56)
         self._art(p, fav, art)
         y = art.bottom() + 10
@@ -284,7 +299,7 @@ class FavoriteDelegate:
         p.setOpacity(1.0)
 
     def row_height(self) -> float:
-        return 52.0
+        return max(52.0, self.ctx.list_size() + 22.0)
 
     def paint_list_header(self, p: QPainter, r: QRectF) -> None:
         p.setFont(look.caps(10))
@@ -299,6 +314,7 @@ class FavoriteDelegate:
         if not fav.exists:
             p.setOpacity(0.6)
         _card_bg(p, r.adjusted(0, 1, 0, -1), state, look.p.r(10))
+        _type_ring(p, r.adjusted(0, 1, 0, -1), state, look.p.r(10))
         art = QRectF(r.left() + 10, r.top() + 7, 52, r.height() - 14)
         self._art(p, fav, art)
         x = art.right() + 12

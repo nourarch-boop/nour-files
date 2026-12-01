@@ -91,6 +91,7 @@ struct PreviewMenu: View {
             Divider()
             Button("Set as Desktop Wallpaper") { m.setWallpaper(item.url) }
         }
+        OneDriveMenu(url: item.url)
         Divider()
         if !isCurrentFolder {
             Button("Quick Look") { if !m.selection.contains(item.url) { m.selection = [item.url] }; m.quickLook() }

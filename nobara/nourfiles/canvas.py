@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QKeyEvent, QMouseEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
@@ -38,6 +38,8 @@ class ItemCanvas(QAbstractScrollArea):
     reorderDone = Signal()
     spacePressed = Signal()
     emptyDoubleClicked = Signal()
+    typed = Signal(str)            # a letter typed on the list (type to find)
+    typeKey = Signal(str)          # backspace / next / prev / open / close while the type box is open
 
     def __init__(self, delegate, parent=None):
         super().__init__(parent)
@@ -55,9 +57,11 @@ class ItemCanvas(QAbstractScrollArea):
         self.hover_key: str | None = None
         self.drop_key: str | None = None
         self.drop_background = False
+        self.type_matches: set[str] = set()
         self.cols = 1
         self.content_h = 0
         self.accept_background_drops = True
+        self.bottom_room = 72          # space under the last row so the floating dock never hides it
         self.list_header = True
         self.empty_text = ""
         self._press: QPoint | None = None
@@ -79,6 +83,7 @@ class ItemCanvas(QAbstractScrollArea):
         self._auto.setInterval(40)
         self._auto.timeout.connect(self._auto_scroll)
         self._auto_dy = 0
+        self.type_active = lambda: False   # set by the window
         look.on_theme(self.viewport().update)
 
     # ------------------------------------------------------------ data
@@ -172,7 +177,7 @@ class ItemCanvas(QAbstractScrollArea):
                     self.rects.append((QRectF(pad, y, width - 2 * pad, row_h), e))
                     y += row_h
                 y += 6
-        self.content_h = int(y + 16)
+        self.content_h = int(y + 16 + self.bottom_room)
         sb = self.verticalScrollBar()
         sb.setPageStep(self.viewport().height())
         sb.setRange(0, max(0, self.content_h - self.viewport().height()))
@@ -241,6 +246,7 @@ class ItemCanvas(QAbstractScrollArea):
                 "hover": e.key == self.hover_key,
                 "drop": e.key == self.drop_key,
                 "focus": e.key == self.focus_key and self.hasFocus(),
+                "typematch": e.key in self.type_matches,
             }
             if self.mode == "icons":
                 self.d.paint_tile(p, r, e, state)
@@ -477,8 +483,31 @@ class ItemCanvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------ keys
 
+    def event(self, ev):  # noqa: A003
+        if ev.type() == QEvent.Type.KeyPress and ev.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) and self.type_active():
+            self.typeKey.emit("prev" if ev.key() == Qt.Key.Key_Backtab else "next")
+            return True
+        return super().event(ev)
+
     def keyPressEvent(self, ev: QKeyEvent):  # noqa: N802
         k = ev.key()
+        mods = ev.modifiers()
+        plain = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier |
+                             Qt.KeyboardModifier.MetaModifier))
+        active = self.type_active()
+        if active:
+            special = {Qt.Key.Key_Backspace: "backspace", Qt.Key.Key_Down: "next", Qt.Key.Key_Up: "prev",
+                       Qt.Key.Key_Return: "open", Qt.Key.Key_Enter: "open", Qt.Key.Key_Escape: "close",
+                       Qt.Key.Key_Delete: "close"}
+            if k in special:
+                self.typeKey.emit(special[k])
+                return
+            if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+                self.typeKey.emit("close")
+        text = ev.text()
+        if plain and len(text) == 1 and text.isprintable() and (text != " " or active):
+            self.typed.emit(text)
+            return
         if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self.focus_key:
                 self.activated.emit(self.focus_key, ev.modifiers())

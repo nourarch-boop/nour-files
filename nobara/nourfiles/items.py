@@ -155,6 +155,25 @@ def fold(text: str) -> str:
     return "".join(ch for ch in norm if not unicodedata.combining(ch))
 
 
+def type_rank(name: str, query: str) -> int | None:
+    """Type to find: 0 = starts with, 1 = a word starts with, 2 = contains, 3 = the letters in that order, None = no."""
+    n, q = fold(name), fold(query)
+    if not q:
+        return None
+    if n.startswith(q):
+        return 0
+    i = n.find(q)
+    found = i >= 0
+    while i > 0:
+        if not n[i - 1].isalnum():
+            return 1
+        i = n.find(q, i + 1)
+    if found:
+        return 2
+    it = iter(n)
+    return 3 if all(ch in it for ch in q) else None
+
+
 def natural_key(name: str):
     import re
     return [int(part) if part.isdigit() else fold(part) for part in re.split(r"(\d+)", name)]

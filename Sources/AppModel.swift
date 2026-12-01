@@ -133,8 +133,23 @@ final class AppModel: ObservableObject {
     @Published private(set) var favEntries: [FavEntry] = []
     @Published var favFilter = 0 { didSet { recomputeFavorites() } }     // 0 all, 1 folders, 2 files
 
-    @Published var workspace: Workspace = .browse
-    @Published var currentFolder: URL { didSet { if currentFolder != oldValue { syncActiveTab() } } }
+    @Published var workspace: Workspace = .browse { didSet { if workspace != oldValue { typeFindClose(); if workspace != .browse { guideClose() } } } }
+    @Published var currentFolder: URL { didSet { if currentFolder != oldValue { typeFindClose(); syncActiveTab(); guideFolderChanged() } } }
+    // the floating sub folder guide (FolderGuide.swift)
+    // kept in its own small model, so the card's updates repaint the card only, never the file list
+    let guideBox = GuideBox()
+    var guide: GuideState? { get { guideBox.state } set { guideBox.state = newValue } }
+    var guideOffset: CGSize { get { guideBox.offset } set { guideBox.offset = newValue } }
+    let guideWalker = GuideWalker()
+    let launched = Date()      // test aid (timings)
+    var guideToken = 0
+    var guideCloseWork: DispatchWorkItem?
+    private var clearingSearch = false
+    // type to find (TypeFind.swift)
+    @Published var typeText = ""
+    @Published var typeMatches: [URL] = []
+    @Published var typeIndex = 0
+    var typeTimer: Timer?
     @Published var tabs: [BrowseTab] = []
     @Published var activeTab = UUID()
     @Published private(set) var items: [FileItem] = []
@@ -194,7 +209,7 @@ final class AppModel: ObservableObject {
     private let engine = SearchEngine()
     private var loadToken = 0
     private var searchToken = 0
-    private var searchOrigin: Workspace = .browse
+    private(set) var searchOrigin: Workspace = .browse
 
     var p: Palette { settings.theme == .photoshop ? .photoshop : .standard }
 
@@ -322,6 +337,7 @@ final class AppModel: ObservableObject {
     }
 
     private func restoreTab(_ t: BrowseTab) {
+        guideClose()
         if isSearchActive { clearSearch(restore: false) }
         openMenu = nil
         previewExpanded = false
@@ -416,7 +432,7 @@ final class AppModel: ObservableObject {
             back.append(currentFolder)
             forward.removeAll()
         }
-        if isSearchActive { clearSearch(restore: false) }
+        if isSearchActive { clearSearch(restore: false, keepGuide: true) }   // the sub folder guide follows you
         openMenu = nil
         previewExpanded = false
         workspace = .browse
@@ -1358,10 +1374,13 @@ final class AppModel: ObservableObject {
         if isSearchActive { runSearch() }
     }
 
-    func clearSearch(restore: Bool = true) {
+    func clearSearch(restore: Bool = true, keepGuide: Bool = false) {
         engine.cancel()
         searchWork?.cancel()
+        if !keepGuide { guideClose() }
+        clearingSearch = true
         searchText = ""
+        clearingSearch = false
         searchResults = []
         searching = false
         searchTruncated = false
@@ -1374,6 +1393,7 @@ final class AppModel: ObservableObject {
         searchWork?.cancel()
         guard isSearchActive else {
             engine.cancel()
+            if !clearingSearch { guideClose() }      // the search box was emptied by hand
             searchResults = []
             searching = false
             searchTruncated = false
@@ -1435,6 +1455,7 @@ final class AppModel: ObservableObject {
             recompute()
             engine.spotlight(text: text, limit: 2000, batch: batch, done: done)
         }
+        guideSearch()
     }
 
     // MARK: - Folder access (macOS privacy)

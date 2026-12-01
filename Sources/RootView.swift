@@ -38,6 +38,8 @@ struct RootView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 6)
+            // the floating sub folder guide (FolderGuide.swift): on top of the lists, under menus and dialogs
+            GuideLayer(box: m.guideBox, model: m, dark: m.p.dark).equatable()
         }
         .ignoresSafeArea()
         .overlayPreferenceValue(MenuAnchorKey.self) { anchors in
@@ -161,14 +163,6 @@ struct ToolbarBar: View {
             Spacer(minLength: 8)
             SegmentedSwitch(options: [(ViewMode.list, "List", "list.bullet"), (ViewMode.icons, "Icons", "square.grid.2x2")],
                             selected: m.viewMode, height: 32, iconOnly: true) { m.setView($0) }
-            if m.viewMode == .icons && m.workspace == .browse {
-                HStack(spacing: 6) {
-                    Image(systemName: "photo").font(.system(size: 9)).foregroundStyle(m.p.muted)
-                    Slider(value: $m.settings.iconSize, in: 64...256).controlSize(.small).frame(width: 96)
-                    Image(systemName: "photo").font(.system(size: 13)).foregroundStyle(m.p.muted)
-                }
-                .tint(m.p.accent)
-            }
             if m.workspace == .browse {
                 DropButton(id: "sort", title: "Sort", value: m.settings.sortKey.title,
                            icon: m.settings.ascending ? "arrow.up" : "arrow.down")

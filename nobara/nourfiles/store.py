@@ -19,6 +19,8 @@ DEFAULTS = {
     "view": "icons",               # list | icons (Browse)
     "fav_view": "icons",           # list | icons (Favorites)
     "icon_size": 150,
+    "list_size": 26,               # list rows: icon size (the dock's size slider in list view)
+    "fav_card_size": 220,          # favorite cards (the dock's size slider on Favorites)
     "sort": "name",                # name | kind | modified | created | size
     "descending": False,
     "group": "none",               # none | kind | date

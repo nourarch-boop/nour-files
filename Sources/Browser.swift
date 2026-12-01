@@ -61,9 +61,14 @@ struct BrowsePanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Hairline()
-            SelectionStrip()
+            .overlay(alignment: .bottom) {   // floats over the list, one row, with the size slider
+                BrowseDock().padding(.horizontal, 12).padding(.bottom, 12)
+            }
         }
+        .overlay(alignment: .topTrailing) {   // over the title row, so it never hides a file
+            if !m.typeText.isEmpty { TypeFindBox().padding(.top, 10).padding(.trailing, 14) }
+        }
+        .animation(.easeOut(duration: 0.14), value: m.typeText.isEmpty)
         .nourPanel()
         .overlay(
             RoundedRectangle(cornerRadius: m.p.r(20), style: .continuous)
@@ -178,7 +183,7 @@ struct FileListView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 8).padding(.bottom, 10)
+                            .padding(.horizontal, 8).padding(.bottom, 72)
                         }
                     }
                     .onChange(of: m.scrollToken) { _, _ in if let t = m.scrollTarget { proxy.scrollTo(t, anchor: nil) } }
@@ -243,7 +248,7 @@ struct FileRow: View {
     var body: some View {
         let selected = m.selection.contains(item.url)
         HStack(spacing: 10) {
-            ItemIcon(url: item.url, size: m.isSearchActive ? 28 : 24)
+            ItemIcon(url: item.url, size: max(m.isSearchActive ? 28 : 20, CGFloat(m.settings.listSize)))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(item.name).font(NFont.ui(13, selected ? .medium : .regular)).foregroundStyle(m.p.text)
@@ -267,7 +272,7 @@ struct FileRow: View {
                 .frame(width: ListColumns.size, alignment: .trailing)
         }
         .padding(.horizontal, 10)
-        .frame(height: m.isSearchActive ? 46 : 38)
+        .frame(height: max(m.isSearchActive ? 46 : 38, CGFloat(m.settings.listSize) + 14))
         .background(
             RoundedRectangle(cornerRadius: m.p.r(9), style: .continuous)
                 .fill(selected ? m.p.accentSoft : (hover ? m.p.inset.opacity(0.7) : (zebra ? m.p.surfaceAlt : .clear)))
@@ -276,6 +281,7 @@ struct FileRow: View {
             RoundedRectangle(cornerRadius: m.p.r(9), style: .continuous)
                 .strokeBorder(selected ? m.p.selectedBorder : .clear, lineWidth: 1.5)
         )
+        .overlay(TypeMatchRing(url: item.url, radius: m.p.r(9)))
         .opacity(m.isCut(item.url) ? 0.42 : 1)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -308,6 +314,7 @@ struct ItemMenu: View {
         if m.canSetWallpaper(url) {
             Button("Set as Desktop Wallpaper") { m.setWallpaper(url) }
         }
+        OneDriveMenu(url: url)
         if m.isSearchActive { Button("Show in Enclosing Folder") { m.showInBrowse(url) } }
         Divider()
         if targets.allSatisfy(m.isFavorite) {
@@ -366,7 +373,7 @@ struct IconGridView: View {
                                 }
                             }
                         }
-                        .padding(14)
+                        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 74)
                     }
                 }
                 .onChange(of: m.scrollToken) { _, _ in if let t = m.scrollTarget { proxy.scrollTo(t, anchor: nil) } }
@@ -411,6 +418,7 @@ struct IconTile: View {
             .fill(selected ? m.p.accentSoft : (hover ? m.p.surfaceAlt : .clear)))
         .overlay(RoundedRectangle(cornerRadius: m.p.r(14), style: .continuous)
             .strokeBorder(selected ? m.p.selectedBorder : .clear, lineWidth: 1.5))
+        .overlay(TypeMatchRing(url: item.url, radius: m.p.r(14)))
         .opacity(m.isCut(item.url) ? 0.42 : 1)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -423,66 +431,6 @@ struct IconTile: View {
 }
 
 // MARK: - Bottom strip (fixed, never floating by the object)
-
-struct SelectionStrip: View {
-    @EnvironmentObject var m: AppModel
-    var body: some View {
-        let sel = m.orderedSelection
-        FlowLayout(spacing: 6, lineSpacing: 6) {
-            if sel.isEmpty {
-                Text("THIS FOLDER").font(NFont.ui(10.5, .bold)).tracking(1.8).foregroundStyle(m.p.muted)
-                    .frame(height: 28).padding(.trailing, 4)
-                QuietButton(title: "New Folder…", icon: "folder.badge.plus", inset: true, compact: true, enabled: !m.isSearchActive) { m.dialog = .newFolder }
-                QuietButton(title: m.cutPending ? "Paste here (move \(m.cutItems.count))" : "Paste here", icon: "doc.on.clipboard",
-                            inset: true, compact: true, enabled: !m.isSearchActive) { m.pasteFiles() }
-                QuietButton(title: "Open in Finder", icon: "macwindow", inset: true, compact: true) { m.revealInFinder([]) }
-                QuietButton(title: "Copy Path", icon: "link", inset: true, compact: true) { m.copyPaths([]) }
-            } else {
-                Text(sel.count == 1 ? "1 SELECTED" : "\(sel.count) SELECTED").font(NFont.ui(10.5, .bold)).tracking(1.8)
-                    .foregroundStyle(m.p.muted).frame(height: 28).padding(.trailing, 4)
-                if !sel.allSatisfy(Unzipper.canUnzip) {
-                    QuietButton(title: "Open", icon: "arrow.up.forward.app", inset: true, compact: true) { m.openSelection() }
-                }
-                QuietButton(title: "Quick Look", icon: "eye", inset: true, compact: true) { m.quickLook() }
-                if sel.allSatisfy(m.isFavorite) {
-                    QuietButton(title: "Remove from Favorites", icon: "star.slash", inset: true, compact: true) { m.removeFavorites(sel) }
-                } else {
-                    QuietButton(title: "Add to Favorites", icon: "star", inset: true, compact: true) { m.addFavorites(sel) }
-                }
-                if sel.allSatisfy(m.isDirectory) {
-                    QuietButton(title: "Color…", icon: "paintpalette", inset: true, compact: true) { m.dialog = .folderColor(sel) }
-                        .help("Give the selected folders a color")
-                }
-                if PDFMaker.canCombine(sel) {
-                    QuietButton(title: "One PDF…", icon: "doc.richtext", inset: true, compact: true) { m.dialog = .combinePDF(sel) }
-                        .help("Combine the selected PDFs and photos into one PDF")
-                }
-                QuietButton(title: "Zip", icon: "archivebox", inset: true, compact: true) { m.compress(sel) }
-                    .help("Compress the selection into one zip in this folder")
-                if sel.contains(where: Unzipper.canUnzip) {
-                    QuietButton(title: "Unzip", icon: "archivebox", inset: true, compact: true) { m.unzip(sel) }
-                        .help("Unzip into a folder with the same name, in the same place")
-                }
-                if sel.count == 1 {
-                    QuietButton(title: "Rename…", icon: "pencil", inset: true, compact: true) { m.dialog = .rename(sel[0]) }
-                } else {
-                    QuietButton(title: "Rename in Series…", icon: "pencil", inset: true, compact: true) { m.dialog = .renameSeries(sel) }
-                        .help("One name for all, numbered 1, 2, 3… in the order of the list")
-                }
-                QuietButton(title: "Cut", icon: "scissors", inset: true, compact: true) { m.cutSelection() }
-                    .help("Cut (⌘X): Paste in another folder moves them there")
-                QuietButton(title: "Copy", icon: "doc.on.doc", inset: true, compact: true) { m.copySelectionToPasteboard() }
-                if m.isSearchActive && sel.count == 1 {
-                    QuietButton(title: "Show in folder", icon: "folder", inset: true, compact: true) { m.showInBrowse(sel[0]) }
-                }
-                QuietButton(title: "Reveal in Finder", icon: "macwindow", inset: true, compact: true) { m.revealInFinder(sel) }
-                QuietButton(title: "Move to Trash", icon: "trash", inset: true, compact: true) { m.trash(sel) }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
 
 // MARK: - Empty and access messages
 
