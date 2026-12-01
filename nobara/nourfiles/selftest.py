@@ -447,6 +447,95 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     check(tc.bytes <= tc.budget and len(tc.cache) == 3,
           "Big preview pictures stay within the memory budget (oldest ones are let go)")
 
+    # --- type to find: letters typed on the list pick matching items in this folder only
+    tdir = files / "typefind"
+    (tdir / "Deep folder").mkdir(parents=True)
+    (tdir / "Lighting").mkdir()
+    make_photo(tdir / "Lobby 1.jpg", 900, 600, 30, "Lobby")
+    make_photo(tdir / "Hall lobby.jpg", 900, 600, 200, "Hall")
+    make_photo(tdir / "R40 render.jpg", 900, 600, 100, "R40")
+    make_photo(tdir / "Deep folder" / "Lobby deep.jpg", 300, 200, 10, "deep")
+    (tdir / "Technical Progress Report.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
+    (tdir / "Floor plan.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
+    (tdir / "Lower ground.dwg").write_bytes(b"AC1032")
+    win.go(str(tdir))
+    win.set_view("icons")
+    win.canvas.setFocus()
+    win.canvas.select([])
+    QTest.keyClicks(win.canvas, "lo")
+    want = [str(tdir / n) for n in ("Lobby 1.jpg", "Lower ground.dwg", "Hall lobby.jpg", "Floor plan.pdf",
+                                    "Technical Progress Report.pdf")]
+    check(win.canvas.selected_keys() == [want[0]], "Typing “lo” on the list selects “Lobby 1.jpg” (name starts with it)")
+    check(win.typefind.matches == want,
+          "…then Lower ground, Hall lobby (a word starts with it), Floor plan (contains it), "
+          "Technical Progress Report (l…o in order)")
+    check(str(tdir / "Deep folder" / "Lobby deep.jpg") not in win.typefind.matches, "…only this folder, not its subfolders")
+    box = win.typefind.box
+    check(box.isVisible() and box.text.text() == "lo" and box.count.text() == "1 of 5", "The small search box shows “lo  1 of 5”")
+    wait(400)
+    shot("20 type to find.png")
+    QTest.keyClick(win.canvas, Qt.Key.Key_Down)
+    QTest.keyClick(win.canvas, Qt.Key.Key_Down)
+    check(win.canvas.selected_keys() == [want[2]] and box.count.text() == "3 of 5", "↓ ↓ goes to the 3rd match (Hall lobby)")
+    shot("21 type to find, next match.png")
+    QTest.keyClick(win.canvas, Qt.Key.Key_Backspace)
+    check(win.typefind.text == "l" and win.current_folder == str(tdir), "Backspace removes a letter (and does not go back)")
+    QTest.keyClick(win.canvas, Qt.Key.Key_Escape)
+    check(not box.isVisible() and not win.typefind.active, "Esc closes the box")
+    win.canvas.select([want[0]])
+    QTest.keyClicks(win.canvas, "zz")
+    check(box.count.text() == "No match here" and win.canvas.selected_keys() == [want[0]],
+          "No match: says so and keeps the selection")
+    win.typefind.close()
+    QTest.keyClicks(win.canvas, "tpr")
+    check(win.canvas.selected_keys() == [want[4]], "“tpr” finds “Technical Progress Report.pdf” (letters in order)")
+    win.typefind.close()
+    QTest.keyClicks(win.canvas, "dee")
+    QTest.keyClick(win.canvas, Qt.Key.Key_Return)
+    check(win.current_folder == str(tdir / "Deep folder") and not win.typefind.active, "Return opens the found folder")
+    win.go(F)
+
+    # --- the floating dock: every action on one row + the size slider
+    win.go(str(tdir))
+    win.set_view("icons")
+    win.canvas.select([str(tdir / "Lobby 1.jpg")])
+    wait(300)
+    dock = win.dock
+    page = win.browse_page
+    check(dock.isVisible() and dock.height() <= 60 and dock.width() <= page.width() - 20,
+          f"The actions sit on one floating row inside the page ({dock.width()} × {dock.height()} px, style “{dock.style_name}”)")
+    names = [it.title for it in dock.items]
+    check(names[0] == "Open" and "Move to Trash" in names and "Rename…" in names, "…with Open … Rename … Move to Trash")
+    check(dock.geometry().bottom() >= page.height() - 20 and dock.y() > page.height() // 2, "…floating at the bottom of the list")
+    shot("22 floating dock.png")
+    full_w = win.width()
+    win.resize(1150, win.height())
+    wait(400)
+    check(dock.style_name in ("tight", "icons", "mini") and dock.width() <= page.width() - 20,
+          f"A narrower window still fits one row (style “{dock.style_name}”, {dock.width()} px in a {page.width()} px page,"
+          " names in the tooltips)")
+    shot("23 floating dock narrow.png")
+    win.resize(full_w, win.height())
+    wait(300)
+    before = win.canvas.tile_min
+    dock.slider.setValue(260)
+    check(win.canvas.tile_min == 260 and win.settings["icon_size"] == 260 and before != 260,
+          "The dock's size slider makes the files and folders bigger")
+    dock.slider.setValue(150)
+    win.set_view("list")
+    wait(200)
+    small_row = win.canvas.d.row_height()
+    dock.slider.setValue(60)
+    check(win.canvas.d.row_height() > small_row and win.settings["list_size"] == 60,
+          "In the list, the same slider makes the rows bigger")
+    shot("24 floating dock list.png")
+    dock.slider.setValue(26)
+    win.set_view("icons")
+    last = win.canvas.rects[-1][0] if win.canvas.rects else None
+    check(last is None or win.canvas.content_h - last.bottom() >= dock.height(),
+          "There is room under the last row, so the dock never hides a file")
+    win.go(F)
+
     # --- folder colour
     win.set_folder_color("#2563EB", [f"{F}/Project A"])
     saved = Store(data).load_colors()
@@ -499,6 +588,195 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     shot("13 search.png")
     win.search_field.clear()
     check(not win.search_active(), "Clearing the search goes back to the folder")
+
+    # --- sub folder guide: the search is not in this folder but further down
+    from . import guide as guide_mod
+    gdir = files / "guide" / "Projects"
+    for sub in ("Drawings/Rev A", "Drawings/Rev B/Sheets", "Photos/Site", "Contracts/Old", "Contracts/New", "Empty Folder",
+                "2026/Oystra/Renders", "2026/Oystra/Drawings"):
+        (gdir / sub).mkdir(parents=True, exist_ok=True)
+    for name in ("Drawings/Rev B/Sheets/Ground Plan.pdf", "Drawings/Rev B/Sheets/Roof Plan.pdf",
+                 "Drawings/Rev B/Sheets/First Floor Plan.pdf", "Drawings/Rev A/Sections.pdf", "Photos/Site/plan sketch.jpg",
+                 "Contracts/Old/Floor plan v1.pdf", "Contracts/New/Floor plan v2.pdf", "Notes.txt", "Budget.xlsx",
+                 "2026/Oystra/Renders/Pool render.jpg", "2026/Oystra/Renders/Lobby render.jpg",
+                 "2026/Oystra/Renders/Roof plan render.jpg", "2026/Oystra/Drawings/Site plan.pdf"):
+        (gdir / name).write_bytes(b"x")
+    G = win.guide
+    card = G.card
+
+    def rows_now():
+        return [("/".join(r.rel), r.count) for r in G.state.rows] if G.state else None
+
+    def widget(rel):
+        return next(w for w in card._row_widgets if "/".join(w.row.rel) == rel)
+
+    def click_step(w, i):
+        rect = next(r for _t, r, step in w.parts if step == i)
+        QTest.mouseClick(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, rect.center().toPoint())
+
+    def settled():
+        return G.visible() and not G.state.searching
+
+    win.go(str(gdir))
+    win.set_scope("folder")
+    win.search_field.setText("plan")
+    ok = wait_until(settled, 8000)
+    check(ok and rows_now() == [("Contracts/New", 1), ("Contracts/Old", 1), ("Photos/Site", 1), ("2026/Oystra/Drawings", 1),
+                                ("2026/Oystra/Renders", 1), ("Drawings/Rev B/Sheets", 3)],
+          "Search “plan” in Projects (not there itself): the card lists every folder that holds it, nearest first — "
+          + G.describe())
+    check(card.isVisible() and card.title.text() == "“plan”" and "8 in 6 folders further down" in card.sub.text(),
+          "The floating card shows “plan” · 8 in 6 folders further down")
+    sheets_row = widget("Drawings/Rev B/Sheets")
+    check([t for t, _r, _s in sheets_row.parts] == ["Projects", "› Drawings", "› Rev B", "› Sheets"],
+          "Each row shows its whole path from here: Projects › Drawings › Rev B › Sheets")
+    shot("22 sub folder guide.png")
+    click_step(sheets_row, 0)
+    ok = wait_until(lambda: G.state is not None and G.state.folder.endswith("Drawings") and not G.state.searching, 5000)
+    check(ok and win.current_folder == str(gdir / "Drawings") and card.isVisible() and rows_now() == [("Rev B/Sheets", 3)],
+          "Clicking “Drawings” in the path goes one step; the card stays and now shows Drawings › Rev B › Sheets — "
+          + G.describe())
+    check(not win.search_active(), "…going into the folder clears the search box (the card keeps the words)")
+    shot("23 sub folder guide, one step down.png")
+    click_step(card._row_widgets[0], 0)
+    wait_until(lambda: G.state is not None and G.state.folder.endswith("Rev B") and not G.state.searching, 5000)
+    check(rows_now() == [("Sheets", 3)], "“Rev B” goes one more step — " + G.describe())
+    QTest.mouseClick(card._row_widgets[0], Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(60, 14))
+    ok = wait_until(lambda: G.state is not None and G.state.arrived, 5000)
+    sheets = gdir / "Drawings" / "Rev B" / "Sheets"
+    want = sorted(str(sheets / n) for n in ("Ground Plan.pdf", "Roof Plan.pdf", "First Floor Plan.pdf"))
+    check(ok and win.current_folder == str(sheets) and sorted(win.canvas.selected_keys()) == want
+          and card.eyebrow.text() == "FOUND" and "3 items selected" in card.sub.text(),
+          "Reaching Sheets: the 3 plans are selected and the card says “Found · here, in Sheets”")
+    shot("24 sub folder guide, found here.png")
+    check(wait_until(lambda: G.state is None and not card.isVisible(), 4000), "…and the card closes by itself")
+    # straight there, 3 levels down, and step by step through 2026 › Oystra › Renders
+    win.go(str(gdir))
+    win.search_field.setText("pool")
+    wait_until(settled, 8000)
+    check(rows_now() == [("2026/Oystra/Renders", 1)], "“pool”: one row, Projects › 2026 › Oystra › Renders")
+    QTest.mouseClick(card._row_widgets[0], Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(60, 14))
+    renders = gdir / "2026" / "Oystra" / "Renders"
+    check(wait_until(lambda: G.state is not None and G.state.arrived, 5000) and win.current_folder == str(renders)
+          and win.canvas.selected_keys() == [str(renders / "Pool render.jpg")],
+          "Clicking the row goes straight there and selects “Pool render.jpg”")
+    G.close()
+    win.go(str(gdir))
+    win.search_field.clear()
+    win.search_field.setText("pool")
+    wait_until(settled, 8000)
+    click_step(card._row_widgets[0], 0)
+    wait_until(lambda: G.state is not None and G.state.folder.endswith("2026") and not G.state.searching, 5000)
+    first = rows_now()
+    click_step(card._row_widgets[0], 0)
+    wait_until(lambda: G.state is not None and G.state.folder.endswith("Oystra") and not G.state.searching, 5000)
+    second = rows_now()
+    click_step(card._row_widgets[0], 0)
+    ok = wait_until(lambda: G.state is not None and G.state.arrived, 5000)
+    check(first == [("Oystra/Renders", 1)] and second == [("Renders", 1)] and ok and win.current_folder == str(renders),
+          "Step by step: 2026 (card: Oystra › Renders), Oystra (card: Renders), Renders (found)")
+    G.close()
+    # Esc closes the card first and keeps the search; leaving the start folder closes it
+    win.go(str(gdir))
+    win.search_field.clear()
+    win.search_field.setText("plan")
+    wait_until(settled, 8000)
+    win.activateWindow()
+    QTest.qWaitForWindowActive(win, 2000)      # Esc is a window shortcut: the window must be the active one
+    win.canvas.setFocus()
+    QTest.keyClick(win.canvas, Qt.Key.Key_Escape)
+    check(not G.visible() and not card.isVisible() and win.search_active(), "Esc closes the card (the search stays)")
+    win.search_field.setFocus()
+    win.search_field.setText("plann")
+    win.search_field.setText("plan")
+    wait_until(settled, 8000)
+    QTest.keyClick(win.search_field, Qt.Key.Key_Escape)
+    check(not G.visible() and win.search_active(), "Esc in the search box closes the card too (the search stays)")
+    win.search_field.clear()
+    win.search_field.setText("plan")
+    wait_until(settled, 8000)
+    G.step(G.state.rows[-1], 0)     # Drawings
+    wait_until(lambda: G.state is not None and not G.state.searching, 5000)
+    win.go_up()
+    check(wait_until(lambda: settled() and G.state.folder == str(gdir), 5000) and len(G.state.rows) == 6,
+          "Going back up to Projects: the card shows all six folders again")
+    win.go_up()
+    check(not G.visible(), "Going above the folder the search started in closes the card")
+    win.go(str(gdir))
+    win.search_field.setText("plan")
+    wait_until(settled, 8000)
+    win.go(str(gdir / "Empty Folder"))
+    ok = wait_until(lambda: G.state is not None and G.state.nothing, 5000)
+    check(ok and card.back_btn.isVisible() and card.eyebrow.text() == "NOT THIS WAY",
+          "Opening a folder with no matches says “this way has no matches” with a Back button")
+    shot("25 sub folder guide, not this way.png")
+    QTest.mouseClick(card.back_btn, Qt.MouseButton.LeftButton)
+    check(wait_until(lambda: G.visible() and G.state.folder == str(gdir) and len(G.state.rows) == 6, 5000),
+          "Back returns to Projects with the suggestions")
+    win.new_tab(str(gdir))
+    check(not G.visible(), "Opening another tab closes the card")
+    win.close_tab(win.tab_index)
+    # a search found right in this folder needs no guide
+    win.go(str(gdir))
+    win.search_field.setText("notes")
+    wait(900)
+    check(not G.visible(), "A match right in this folder: no card")
+    win.search_field.clear()
+    # limits: depth, size and time (made small here), and stale searches are cancelled
+    deep = files / "guide" / "Deep"
+    d = deep
+    for i in range(1, 17):
+        d = d / f"L{i}"
+    d.mkdir(parents=True)
+    (d / "deep plan.pdf").write_bytes(b"x")
+    (deep / "L1" / "L2" / "L3" / "near plan.pdf").write_bytes(b"x")
+    win.go(str(deep))
+    win.search_field.setText("plan")
+    ok = wait_until(settled, 8000)
+    check(ok and G.state.limit == "depth" and rows_now() == [("L1/L2/L3", 1)] and "levels down" in card.footer.text(),
+          f"It looks {guide_mod.MAX_DEPTH} levels down (well past 3–4) and says so; a match 16 levels down is left out")
+    wide = files / "guide" / "Wide"
+    for a in range(10):
+        for b in range(40):
+            (wide / f"Area {a}" / f"Unit {b}").mkdir(parents=True)
+            (wide / f"Area {a}" / f"Unit {b}" / "sheet.pdf").write_bytes(b"x")
+    (wide / "Area 0" / "wide plan.pdf").write_bytes(b"x")
+    old_max, old_secs = guide_mod.MAX_FOLDERS, guide_mod.MAX_SECONDS
+    try:
+        guide_mod.MAX_FOLDERS = 100
+        win.go(str(wide))
+        win.search_field.setText("plan")
+        ok = wait_until(settled, 8000)
+        check(ok and G.state.limit == "size" and "looked through" in card.footer.text().lower(),
+              "A big folder: it stops after a set number of folders and says so — " + G.describe())
+        guide_mod.MAX_FOLDERS = old_max
+        guide_mod.MAX_SECONDS = 0.0
+        tw = guide_mod.GuideWalker()
+        res: list = []
+        tw.update.connect(lambda serial, r: res.append(r))
+        tw.start(str(wide), "unit")
+        wait_until(lambda: any(r["done"] for r in res), 8000)
+        check(any(r["done"] and r["limit"] == "time" for r in res), "…and after a set time")
+    finally:
+        guide_mod.MAX_FOLDERS, guide_mod.MAX_SECONDS = old_max, old_secs
+    win.search_field.clear()
+    win.search_field.setText("sheet")
+    ok = wait_until(settled, 8000)
+    check(ok and len(G.state.rows) == guide_mod.MAX_ROWS and G.state.folders == 400
+          and f"nearest {guide_mod.MAX_ROWS} of 400" in card.footer.text() and card.scroll.height() == 400,
+          f"400 folders hold matches: the nearest {guide_mod.MAX_ROWS} are listed (the list scrolls) and the card says so")
+    shot("26 sub folder guide, many folders.png")
+    G.close()
+    win.search_field.clear()
+    walker = guide_mod.GuideWalker()
+    got: list = []
+    walker.update.connect(lambda serial, r: got.append(serial))
+    first = walker.start(str(wide), "unit")
+    second = walker.start(str(wide), "area")
+    wait_until(lambda: second in got, 8000)
+    wait(300)
+    check(second in got and first not in got, "Typing again cancels the search that was still running")
+    win.go(F)
 
     # --- long days: rebuilding the strip and preview many times must not pile up
     from . import look as _look

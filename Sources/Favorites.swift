@@ -36,9 +36,14 @@ struct FavoritesPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Hairline()
-            FavoritesStrip()
+            .overlay(alignment: .bottom) {   // floats over the cards, one row, with the size slider
+                FavoritesDock().padding(.horizontal, 12).padding(.bottom, 12)
+            }
         }
+        .overlay(alignment: .topTrailing) {
+            if !m.typeText.isEmpty { TypeFindBox().padding(.top, 16).padding(.trailing, 18) }
+        }
+        .animation(.easeOut(duration: 0.14), value: m.typeText.isEmpty)
         .nourPanel()
     }
 }
@@ -70,7 +75,7 @@ struct FavoritesGrid: View {
         GeometryReader { geo in
             let spacing: CGFloat = 14
             let avail = geo.size.width - 36
-            let cols = max(1, Int((avail + spacing) / (214 + spacing)))
+            let cols = max(1, Int((avail + spacing) / (CGFloat(m.settings.favCardSize) + spacing)))
             let tile = floor((avail - spacing * CGFloat(cols - 1)) / CGFloat(cols))
             ScrollViewReader { proxy in
                 ScrollView {
@@ -81,7 +86,7 @@ struct FavoritesGrid: View {
                                 FavoriteTile(entry: e, width: tile).id(e.url)
                             }
                         }
-                        .padding(18)
+                        .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 76)
                     }
                 }
                 .onChange(of: m.scrollToken) { _, _ in if let t = m.scrollTarget { proxy.scrollTo(t, anchor: nil) } }
@@ -139,6 +144,7 @@ struct FavoriteTile: View {
         .onDrag { m.favoriteDrag(entry.fav) }
         .favoriteDrop(entry.fav, isFolder: entry.item?.isFolder == true, radius: 16)
         .reportFrame(entry.url)
+        .overlay(TypeMatchRing(url: entry.url, radius: m.p.r(14)))
         .contextMenu { FavoriteMenu(url: entry.url) }
         .onAppear { if entry.item?.isFolder == true { m.requestInfo(entry.url) } }
     }
@@ -222,6 +228,7 @@ struct FavoriteMenu: View {
         Button("Show in Browse") { m.showInBrowse(url) }
         Button("Quick Look") { if !m.selection.contains(url) { m.selection = [url] }; m.quickLook() }
         if m.canSetWallpaper(url) { Button("Set as Desktop Wallpaper") { m.setWallpaper(url) } }
+        OneDriveMenu(url: url)
         Divider()
         Button("Move Earlier") { m.moveFavorite(url, by: -1) }
         Button("Move Later") { m.moveFavorite(url, by: 1) }
@@ -259,7 +266,7 @@ struct FavoritesList: View {
                                     FavoriteRow(entry: e, zebra: i % 2 == 1).id(e.url)
                                 }
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 72)
                         }
                     }
                     .onChange(of: m.scrollToken) { _, _ in if let t = m.scrollTarget { proxy.scrollTo(t, anchor: nil) } }
@@ -303,38 +310,9 @@ struct FavoriteRow: View {
         .onDrag { m.favoriteDrag(entry.fav) }
         .favoriteDrop(entry.fav, isFolder: entry.item?.isFolder == true, radius: 9)
         .reportFrame(entry.url)
+        .overlay(TypeMatchRing(url: entry.url, radius: m.p.r(14)))
         .contextMenu { FavoriteMenu(url: entry.url) }
         .onAppear { if entry.item?.isFolder == true { m.requestInfo(entry.url) } }
-    }
-}
-
-struct FavoritesStrip: View {
-    @EnvironmentObject var m: AppModel
-    var body: some View {
-        let sel = m.orderedSelection
-        FlowLayout(spacing: 6, lineSpacing: 6) {
-            if sel.isEmpty {
-                Text("FAVORITES").font(NFont.ui(10.5, .bold)).tracking(1.8).foregroundStyle(m.p.muted)
-                    .frame(height: 28).padding(.trailing, 4)
-                QuietButton(title: "Add folder…", icon: "plus", inset: true, compact: true) { m.chooseFoldersToFavorite() }
-                QuietButton(title: "Browse folders", icon: "folder", inset: true, compact: true) { m.setWorkspace(.browse) }
-                Text("Double-click to open · drag to reorder").font(NFont.ui(11.5)).foregroundStyle(m.p.muted).frame(height: 28).padding(.leading, 6)
-            } else {
-                Text(sel.count == 1 ? "1 SELECTED" : "\(sel.count) SELECTED").font(NFont.ui(10.5, .bold)).tracking(1.8)
-                    .foregroundStyle(m.p.muted).frame(height: 28).padding(.trailing, 4)
-                QuietButton(title: "Open", icon: "arrow.up.forward.app", inset: true, compact: true) { m.openSelection() }
-                QuietButton(title: "Show in Browse", icon: "folder", inset: true, compact: true) { m.showInBrowse(sel[0]) }
-                QuietButton(title: "Quick Look", icon: "eye", inset: true, compact: true) { m.quickLook() }
-                if sel.count == 1 {
-                    QuietButton(title: "", icon: "arrow.left", inset: true, compact: true) { m.moveFavorite(sel[0], by: -1) }.help("Move earlier")
-                    QuietButton(title: "", icon: "arrow.right", inset: true, compact: true) { m.moveFavorite(sel[0], by: 1) }.help("Move later")
-                }
-                QuietButton(title: "Reveal in Finder", icon: "macwindow", inset: true, compact: true) { m.revealInFinder(sel) }
-                QuietButton(title: "Remove from Favorites", icon: "star.slash", inset: true, compact: true) { m.removeFavorites(sel) }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

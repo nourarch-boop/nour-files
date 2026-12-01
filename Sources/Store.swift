@@ -67,6 +67,8 @@ struct Settings: Codable {
     var browseView: ViewMode = .list
     var favoritesView: ViewMode = .icons
     var iconSize: Double = 120
+    var listSize: Double = 24        // list rows: icon size (the dock's size slider in list view)
+    var favCardSize: Double = 214    // favorite cards (the dock's size slider on Favorites)
     var sortKey: SortKey = .name
     var ascending = true
     var groupMode: GroupMode = .none
@@ -92,6 +94,8 @@ struct Settings: Codable {
         browseView = (try? c.decodeIfPresent(ViewMode.self, forKey: .browseView)) ?? d.browseView
         favoritesView = (try? c.decodeIfPresent(ViewMode.self, forKey: .favoritesView)) ?? d.favoritesView
         iconSize = (try? c.decodeIfPresent(Double.self, forKey: .iconSize)) ?? d.iconSize
+        listSize = (try? c.decodeIfPresent(Double.self, forKey: .listSize)) ?? d.listSize
+        favCardSize = (try? c.decodeIfPresent(Double.self, forKey: .favCardSize)) ?? d.favCardSize
         sortKey = (try? c.decodeIfPresent(SortKey.self, forKey: .sortKey)) ?? d.sortKey
         ascending = (try? c.decodeIfPresent(Bool.self, forKey: .ascending)) ?? d.ascending
         groupMode = (try? c.decodeIfPresent(GroupMode.self, forKey: .groupMode)) ?? d.groupMode
@@ -202,6 +206,7 @@ struct LaunchOptions {
     var descending = false
     var kind: KindCategory?
     var noWelcome = false
+    var testWindow = false       // test runs (--data-dir or --test-window): built-in screen only, no keyboard
     var welcome = false
     var printWindow = false
     var quickLook = false
@@ -213,6 +218,11 @@ struct LaunchOptions {
     var undoAfter = false
     var unzip: URL?
     var wallpaperTest: URL?
+    var typeTest: String?
+    var typeStep = 0
+    var printGuide = false
+    var guideScript: [String] = []
+    var lagProbe = false
     var series: [URL] = []
     var seriesName: String?
     var seriesStart = 1
@@ -233,6 +243,7 @@ struct LaunchOptions {
         while i < args.count {
             switch args[i] {
             case "--data-dir": o.dataDir = next().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+                o.testWindow = true   // a test run: keep it on the built-in screen, away from the keyboard
             case "--open": o.openFolder = next().map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             case "--workspace": o.workspace = next().flatMap(Workspace.init(rawValue:))
             case "--view": o.view = next().flatMap(ViewMode.init(rawValue:))
@@ -245,6 +256,7 @@ struct LaunchOptions {
             case "--desc": o.descending = true
             case "--kind": o.kind = next().flatMap(KindCategory.init(rawValue:))
             case "--no-welcome": o.noWelcome = true
+            case "--test-window": o.testWindow = true
             case "--welcome": o.welcome = true
             case "--print-window": o.printWindow = true
             case "--hit": o.hitTest = true
@@ -263,6 +275,13 @@ struct LaunchOptions {
             case "--move-from": o.moveFrom = next().map { URL(fileURLWithPath: $0) }
             case "--unzip": o.unzip = next().map { URL(fileURLWithPath: $0) }
             case "--wallpaper-test": o.wallpaperTest = next().map { URL(fileURLWithPath: $0) }
+            case "--type": o.typeTest = next()
+            case "--type-step": o.typeStep = Int(next() ?? "0") ?? 0
+            case "--print-guide": o.printGuide = true
+            case "--lag-probe": o.lagProbe = true
+            case "--guide-script":   // e.g. "row,row,esc" — see runTestSteps
+                o.guideScript = (next() ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                o.printGuide = true
             case "--series": if let s = next() { o.series.append(URL(fileURLWithPath: s).standardizedFileURL) }
             case "--series-name": o.seriesName = next()
             case "--series-start": o.seriesStart = Int(next() ?? "1") ?? 1

@@ -66,8 +66,10 @@ struct Palette {
 }
 
 enum NFont {
+    private static let hasInter = NSFont(name: "Inter", size: 13) != nil   // looked up once, not for every text
+
     static func ui(_ size: CGFloat = 13, _ weight: Font.Weight = .regular) -> Font {
-        if NSFont(name: "Inter", size: size) != nil {
+        if hasInter {
             return Font.custom("Inter", size: size).weight(weight)
         }
         return .system(size: size, weight: weight)

@@ -126,8 +126,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
             self?.model.fullScreen = false
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if opts.testWindow {
+            // Test runs: only on the Mac's built-in screen, never the Dell, and never taking the keyboard.
+            let builtIn = NSScreen.screens.first { s in
+                let n = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+                return CGDisplayIsBuiltin(n) != 0
+            }
+            if let area = builtIn?.visibleFrame {
+                let w = min(window.frame.width, area.width), h = min(window.frame.height, area.height)
+                window.setFrame(NSRect(x: area.minX, y: area.maxY - h, width: w, height: h), display: false)
+            }
+            window.orderFrontRegardless()
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         // Start with the file list in charge of the keyboard, not the search field.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.model.endEditing() }
         if opts.printWindow {
@@ -196,6 +209,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { m.undoLast(); print("TEST series undo: \(m.status)"); fflush(stdout) }
             }
         }
+        if let t = o.typeTest {   // type these letters on the list (tests)
+            for (i, ch) in t.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(i) * 0.15) { m.typeFind(String(ch)) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(t.count) * 0.15 + 0.3) {
+                print("TEST type \(t): selected \(m.selection.map(\.lastPathComponent)) | matches \(m.typeMatches.map(\.lastPathComponent))")
+                fflush(stdout)
+            }
+            if o.typeStep > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(t.count) * 0.15 + 0.5) {
+                    for _ in 0..<o.typeStep { m.typeFindStep(1) }
+                    print("TEST type step \(o.typeStep): selected \(m.selection.map(\.lastPathComponent))"); fflush(stdout)
+                }
+            }
+        }
+        if o.lagProbe {   // how late the main thread answers while searches run (typing must stay smooth)
+            var expected = Date().addingTimeInterval(0.02), worst = 0.0, ticks = 0, worstAt = Date()
+            var slow: [String] = []
+            let t = Timer(timeInterval: 0.02, repeats: true) { _ in
+                let late = Date().timeIntervalSince(expected)
+                if late > worst { worst = late; worstAt = Date() }
+                if late > 0.06 { slow.append(String(format: "%.0fms@%.2f", late * 1000, Date().timeIntervalSince(m.launched))) }
+                ticks += 1
+                expected = Date().addingTimeInterval(0.02)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { expected = Date().addingTimeInterval(0.02); RunLoop.main.add(t, forMode: .common); worst = 0; ticks = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11.5) {
+                t.invalidate()
+                print(String(format: "TEST main thread: worst delay %.0f ms over %d ticks (at %.2f s)", worst * 1000, ticks, worstAt.timeIntervalSince(m.launched)))
+                print("TEST slow frames: \(slow.joined(separator: " "))"); fflush(stdout)
+            }
+        }
+        if !o.guideScript.isEmpty {
+            // Sub folder guide test: one action every 1.5 s, the same calls the mouse and keys make.
+            // row / row2 = click the 1st / 2nd suggestion (straight there), step = the first name on its path, up, back,
+            // esc = press Escape, type:<words> = type in the search box, clear = the search box's ×, tab = new tab,
+            // open:<name> = open that folder of the list yourself, keys:<word> = type it letter by letter,
+            // click:x:y = a real mouse click at that point of the window.
+            for (i, step) in o.guideScript.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5 + Double(i) * 1.5) {
+                    print("TEST guide step \(i + 1): \(step)"); fflush(stdout)
+                    let rows = m.guide?.rows ?? []
+                    switch step {
+                    case "row": if let r = rows.first { m.guideGo(r) } else { print("TEST   nothing to click") }
+                    case "row2": if rows.count > 1 { m.guideGo(rows[1]) } else { print("TEST   no second row") }
+                    case "step": if let r = rows.first { m.guideStep(r, 0) } else { print("TEST   nothing to click") }
+                    case "up": m.goUp()
+                    case "back": m.goBack()
+                    case "clear": m.clearSearch()
+                    case "tab": m.newTab()
+                    case "esc":
+                        print("TEST   app active \(NSApp.isActive), window key \(self.window.isKeyWindow)")
+                        if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: self.window.windowNumber, context: nil, characters: "\u{1b}",
+                                                    charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+                            NSApp.postEvent(e, atStart: false)
+                        }
+                    default:
+                        if step.hasPrefix("type:") { m.searchText = String(step.dropFirst(5)) }
+                        if step.hasPrefix("keys:") {   // type letter by letter, 0.3 s apart (each one starts a new search)
+                            for (n, _) in step.dropFirst(5).enumerated() {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + Double(n) * 0.3) {
+                                    m.searchText = String(step.dropFirst(5).prefix(n + 1))
+                                    if o.lagProbe { print(String(format: "TEST typed “%@” at %.2f", m.searchText, Date().timeIntervalSince(m.launched))) }
+                                }
+                            }
+                        }
+                        if step.hasPrefix("click:") {   // a real mouse click at x:y (points from the window's top left)
+                            let n = step.dropFirst(6).split(separator: ":").compactMap { Double($0) }
+                            if n.count == 2 {
+                                let h = self.window.contentView?.bounds.height ?? 0
+                                let at = NSPoint(x: n[0], y: h - n[1])
+                                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                                    if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                  windowNumber: self.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                                        self.window.sendEvent(e)
+                                    }
+                                }
+                            }
+                        }
+                        if step.hasPrefix("open:") { m.go(to: m.currentFolder.appendingPathComponent(String(step.dropFirst(5)))) }   // double-click a folder
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5 + Double(i) * 1.5 + 1.1) {
+                    m.printGuide("after step \(i + 1)")
+                    print("TEST   folder \(m.currentFolder.lastPathComponent) | search “\(m.searchText)” | selected \(m.orderedSelection.map(\.lastPathComponent)) | status \(m.status)")
+                    fflush(stdout)
+                }
+            }
+        }
         if let w = o.wallpaperTest {   // makes the wallpaper copy only; the real desktop is left alone
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { m.setWallpaper(w, apply: false) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { print("TEST wallpaper: \(m.status)"); fflush(stdout) }
@@ -262,11 +365,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if m.selection.isEmpty { m.move(.down, extend: false) }
                     return nil
                 }
+                if e.keyCode == 53 && m.guide?.visible == true { m.guideClose(); return nil }      // Esc closes the sub folder guide first
                 if e.keyCode == 53 && m.isSearchActive { m.clearSearch(); self.window.makeFirstResponder(self.window.contentView); return nil }
                 return e
             }
             if flags.contains(.command) || flags.contains(.control) { return e }
             let shift = flags.contains(.shift)
+            // Type to find: letters typed on the list pick matching files in this folder (TypeFind.swift).
+            let typing = !m.typeText.isEmpty
+            if typing {
+                switch e.keyCode {
+                case 51: m.typeFindBackspace(); return nil                 // delete
+                case 53: m.typeFindClose(); return nil                     // esc
+                case 125: m.typeFindStep(1); return nil                    // down
+                case 126: m.typeFindStep(-1); return nil                   // up
+                case 48: m.typeFindStep(shift ? -1 : 1); return nil        // tab
+                case 36, 76: m.typeFindClose(); m.openSelection(); return nil
+                case 123, 124, 115, 119: m.typeFindClose()                 // left / right / home / end: back to normal
+                default: break
+                }
+            }
+            if !flags.contains(.option), m.dialog == nil, let chars = e.characters, chars.count == 1,
+               let scalar = chars.unicodeScalars.first, scalar.value >= 33 || (scalar.value == 32 && typing),
+               scalar.value != 127, !(0xF700...0xF8FF).contains(scalar.value),
+               !CharacterSet.controlCharacters.contains(scalar) {
+                m.typeFind(chars)
+                return nil
+            }
             switch e.keyCode {
             case 49: m.quickLook(); return nil                       // space
             case 126: m.move(.up, extend: shift); return nil
@@ -277,7 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case 119: m.move(.end, extend: shift); return nil
             case 36, 76: m.openSelection(); return nil               // return / enter
             case 53:                                                   // esc
-                if m.cutPending { m.cancelCut() }
+                if m.guide?.visible == true { m.guideClose() }
+                else if m.cutPending { m.cancelCut() }
                 else if m.previewExpanded { m.previewExpanded = false }
                 else if m.isSearchActive { m.clearSearch() } else { m.clearSelection() }
                 return nil
