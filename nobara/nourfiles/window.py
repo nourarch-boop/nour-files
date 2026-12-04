@@ -14,7 +14,7 @@ from . import APP_NAME, VERSION, apps, dialogs, look, ops
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
 from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, fmt_size, list_folder, make_item, plural,
-                    sort_items)
+                    sort_items, trash_dir)
 from .preview import PreviewPanel
 from .search import Searcher, computer_roots
 from .sidebar import SidebarPanel
@@ -1058,6 +1058,39 @@ class MainWindow(QMainWindow):
     def select_all(self) -> None:
         self.active_canvas().select_all()
 
+    def _media_items(self) -> list[Item]:
+        if self.workspace != "browse":
+            return []
+        return [e.item for e in self.canvas.flat if e.item and e.item.category in ("video", "audio")]
+
+    def media_nav(self, path: str) -> tuple[bool, bool]:
+        """Whether there is a previous or next video/audio file in the current list."""
+        media = self._media_items()
+        idx = next((i for i, it in enumerate(media) if it.path == path), -1)
+        if idx < 0:
+            return False, False
+        return idx > 0, idx < len(media) - 1
+
+    def step_media(self, delta: int, autoplay: bool = False) -> bool:
+        """Select the previous (-1) or next (+1) video/audio file in the current list."""
+        media = self._media_items()
+        if not media:
+            return False
+        cur_path = self.preview.current.path if self.preview.current else None
+        idx = next((i for i, it in enumerate(media) if it.path == cur_path), -1)
+        if idx < 0:
+            target = media[0] if delta >= 0 else media[-1]
+        else:
+            nxt = idx + delta
+            if nxt < 0 or nxt >= len(media):
+                return False
+            target = media[nxt]
+        if autoplay:
+            self.preview.video.arm_autoplay()
+        self.canvas.select([target.path])
+        self.canvas.ensure_visible(target.path)
+        return True
+
     def _update_strip(self) -> None:
         """Fill the floating dock: the selection's actions (or this folder's) and the size slider."""
         if not hasattr(self, "dock"):
@@ -1477,6 +1510,59 @@ class MainWindow(QMainWindow):
                 self.status(f"“{name}” is now your desktop wallpaper")
         self.bg.run(apps.set_wallpaper, path, done=done)
 
+    def open_trash(self) -> None:
+        tdir = trash_dir()
+        os.makedirs(tdir, exist_ok=True)
+        self.go(tdir)
+
+    def trash_menu(self, pos: QPoint) -> None:
+        tdir = trash_dir()
+        m = self._menu()
+        m.addAction("Open Trash", self.open_trash)
+        m.addAction("Open in New Tab", lambda: (os.makedirs(tdir, exist_ok=True), self.new_tab(tdir)))
+        m.addSeparator()
+        empty = m.addAction("Empty Trash…", self.empty_trash)
+        try:
+            has_items = os.path.isdir(tdir) and any(os.scandir(tdir))
+        except OSError:
+            has_items = False
+        empty.setEnabled(has_items)
+        m.exec(pos)
+
+    def empty_trash(self) -> None:
+        import shutil
+        from PySide6.QtWidgets import QMessageBox
+        tdir = trash_dir()
+        if not os.path.isdir(tdir):
+            return
+        reply = QMessageBox.question(
+            self, "Empty Trash",
+            "Permanently delete every item in the Trash? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        info_dir = os.path.join(os.path.dirname(tdir), "info")
+        failed = 0
+        for folder in (tdir, info_dir):
+            if not os.path.isdir(folder):
+                continue
+            try:
+                for entry in os.scandir(folder):
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(entry.path)
+                        else:
+                            os.unlink(entry.path)
+                    except OSError:
+                        failed += 1
+            except OSError:
+                failed += 1
+        self.status("Trash emptied" if not failed else f"Emptied Trash ({failed} items could not be removed)")
+        if self.current_folder == tdir:
+            self.load_folder(keep=False)
+
     def place_menu(self, path: str, pos: QPoint) -> None:
         m = self._menu()
         m.addAction("Open in New Tab", lambda: self.new_tab(path))
@@ -1606,6 +1692,10 @@ class MainWindow(QMainWindow):
         if self.workspace != "browse" or self.search_active() and not self.selection_paths():
             return
         paths = self.selection_paths()
+        if paths:
+            self.trash_paths(paths)
+
+    def trash_paths(self, paths: list[str]) -> None:
         if not paths:
             return
         self.busy(True)

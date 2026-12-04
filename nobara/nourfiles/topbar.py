@@ -25,10 +25,15 @@ class TabPill(QWidget):
         self.setFixedHeight(32)
         self.setMinimumWidth(120)
         self.setMaximumWidth(190)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self):  # noqa: N802
+        from PySide6.QtGui import QFontMetrics
+        w = QFontMetrics(look.ui(13, look.SEMI)).horizontalAdvance(self.title()) + 58
+        return QSize(max(120, min(190, w)), 32)
 
     @property
     def folder(self) -> str:
@@ -36,6 +41,8 @@ class TabPill(QWidget):
 
     def title(self) -> str:
         f = self.folder
+        if f == items.trash_dir():
+            return "Trash"
         return "Home" if f == os.path.expanduser("~") else (os.path.basename(f.rstrip("/")) or "This PC")
 
     def _close_rect(self) -> QRectF:
@@ -159,14 +166,19 @@ class TabStrip(QWidget):
             self.row.addWidget(pill)
             self.pills.append(pill)
         self.row.addStretch(1)
-        width = sum(140 for _ in self.pills) + 6 * len(self.pills)
+        self._fit_area()
+
+    def _fit_area(self) -> None:
+        width = sum(p.sizeHint().width() for p in self.pills) + 6 * max(0, len(self.pills) - 1)
         self.area.setMinimumWidth(min(width, 190 * 2))
-        self.area.setMaximumWidth(max(200, len(self.pills) * 196))
+        self.area.setMaximumWidth(max(120, width))
 
     def refresh(self) -> None:
         for i, pill in enumerate(self.pills):
             pill.active = i == self.win.tab_index
+            pill.updateGeometry()
             pill.update()
+        self._fit_area()
 
     def wheelEvent(self, ev):  # noqa: N802
         sb = self.area.horizontalScrollBar()

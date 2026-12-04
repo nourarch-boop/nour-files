@@ -68,11 +68,26 @@ def draw_picture(p: QPainter, ctx, item, box: QRectF, framed: bool = True) -> No
         pm = ctx.thumbs.get(item.path, max(box.width(), box.height()) * 2)
     if pm is not None and not pm.isNull():
         r = _fit(pm, box)
-        p.drawPixmap(r, pm, QRectF(pm.rect()))
-        if framed:
-            p.setPen(QPen(QColor(0, 0, 0, 28), 1))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
+        if item.category in ("video", "audio"):
+            radius = max(2.0, min(6.0, min(r.width(), r.height()) * 0.12))
+            path = QPainterPath()
+            path.addRoundedRect(r, radius, radius)
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(r, pm, QRectF(pm.rect()))
+            p.restore()
+            if framed:
+                p.setPen(QPen(QColor(0, 0, 0, 36), 1))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            if item.category == "video":
+                glyphs.play_badge(p, r)
+        else:
+            p.drawPixmap(r, pm, QRectF(pm.rect()))
+            if framed:
+                p.setPen(QPen(QColor(0, 0, 0, 28), 1))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         return
     glyphs.for_item(p, box, item.category, item.ext, ctx.folder_color(item.path) if item.is_dir else None)
 

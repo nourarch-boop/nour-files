@@ -269,6 +269,12 @@ def _user_dirs() -> dict[str, str]:
     return out
 
 
+def trash_dir() -> str:
+    """The desktop Trash files folder (FreeDesktop XDG Trash spec)."""
+    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return str(base / "Trash" / "files")
+
+
 def places() -> list[Place]:
     home = str(Path.home())
     dirs = _user_dirs()
@@ -289,6 +295,7 @@ def places() -> list[Place]:
         path = dirs.get(key) or os.path.join(home, fallback)
         if os.path.isdir(path) and path != home:
             out.append(Place(title, path, icon))
+    out.append(Place("Trash", trash_dir(), "trash"))
     return out
 
 
@@ -317,9 +324,18 @@ def drives() -> list[Place]:
 
 
 def crumbs(path: str) -> list[tuple[str, str]]:
-    """Breadcrumb parts: (title, path). The home folder shows as 'Home'."""
+    """Breadcrumb parts: (title, path). The home folder shows as 'Home', Trash as 'Trash'."""
+    tdir = trash_dir()
+    if path == tdir or path.startswith(tdir + "/"):
+        parts: list[tuple[str, str]] = [("Trash", tdir)]
+        rest = path[len(tdir):].strip("/")
+        current = tdir
+        for piece in [x for x in rest.split("/") if x]:
+            current = f"{current}/{piece}"
+            parts.append((piece, current))
+        return parts
     home = str(Path.home())
-    parts: list[tuple[str, str]] = []
+    parts = []
     if path == home or path.startswith(home + "/"):
         parts.append(("Home", home))
         rest = path[len(home):].strip("/")
