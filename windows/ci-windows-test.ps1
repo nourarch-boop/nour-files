@@ -25,6 +25,10 @@ Add-Content -Path $Summary -Value "Windows: $($os.Caption) $($os.Version)" -Enco
 $exe = Get-Item $Setup
 Add-Content -Path $Summary -Value "Setup: $($exe.Name)  $([math]::Round($exe.Length / 1MB)) MB  sha256 $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())" -Encoding UTF8
 
+# A full-HD screen like the office PCs (the runner starts at 1024 x 768, too narrow for the 1400 px test window)
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "screen size unchanged: $_" }
+Add-Content -Path $Summary -Value "Screen: $((Get-CimInstance Win32_VideoController | Select-Object -First 1).CurrentHorizontalResolution) x $((Get-CimInstance Win32_VideoController | Select-Object -First 1).CurrentVerticalResolution)" -Encoding UTF8
+
 Write-Host "== quiet install (/S) as a normal user"
 $p = Start-Process -FilePath $exe.FullName -ArgumentList '/S' -Wait -PassThru
 Check ($p.ExitCode -eq 0) "Setup /S finished (exit code $($p.ExitCode))"

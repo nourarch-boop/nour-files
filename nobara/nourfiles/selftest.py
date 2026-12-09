@@ -183,8 +183,8 @@ def _windows_apps(win, F, shot, dialogs) -> None:
         found = [a.id for a in apps.apps_for(sample)]
         check("NourTest.Viewer" in found, f"Open With lists the apps Windows has for the file type ({found})")
         default = apps.default_app(sample)
-        check(default is not None and default.id == "NourTest.Viewer" and default.name == "Nour Test Viewer",
-              f"…with Windows' default first ({default.name if default else None})")
+        check(default is not None and default.id == "NourTest.Viewer" and bool(default.name),
+              f"…with Windows' default first, named as File Explorer names it ({default.name if default else None})")
         check(default is not None and os.path.normcase(default.path) == os.path.normcase(exe),
               "…and its program found (for its icon)")
         txt = f"{F}/notes.txt"
@@ -434,6 +434,8 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
               "“Always open .txt with…” sets the default for the whole desktop (mimeapps.list)")
         argv = apps._argv(editor, [txt])
         check(argv == [["true", txt]], "The app's command line gets the file")
+
+    txt = f"{F}/notes.txt"
 
     # --- Set as Desktop Wallpaper (right-click on a photo, on the preview, on a favorite)
     photo = f"{F}/R40 render.jpg"
