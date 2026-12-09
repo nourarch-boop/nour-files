@@ -1,14 +1,14 @@
 # Nour Files V1.0
 
 Your folders, favorite places and big previews in the Nour look (soft grey, Georgia headlines, one card button
-per window, fixed bottom strip for actions, optional Photoshop Style) — for the **Mac** and for **Nobara OS**.
+per window, fixed bottom strip for actions, optional Photoshop Style) — for the **Mac**, **Nobara OS** and **Windows**.
 
-| | Mac | Nobara OS (Linux, KDE Plasma) |
-|---|---|---|
-| Code | `Sources/` (Swift / SwiftUI) | `nobara/` (Python 3.12 + Qt 6 / PySide6) |
-| Build | `./build.sh` | `nobara/packaging/build-nobara.sh`, or the GitHub Action "Nobara build and test" |
-| Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) |
-| Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` |
+| | Mac | Nobara OS (Linux, KDE Plasma) | Windows 10 / 11 (64-bit) |
+|---|---|---|---|
+| Code | `Sources/` (Swift / SwiftUI) | `nobara/` (Python 3.12 + Qt 6 / PySide6) | the same `nobara/` code (`plat.py`, `winapps.py`) |
+| Build | `./build.sh` | `nobara/packaging/build-nobara.sh`, or the GitHub Action "Nobara build and test" | `windows/build-windows-full.py`, or the GitHub Action "Windows build and test" |
+| Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) | `Nour-Files-V1.0-Windows-x64-Full-Setup.exe` (one file, everything inside; `.zip` copy for email) |
+| Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` | `%APPDATA%\Nour Files\` |
 
 Same globe icon (design B "Nour Grey"), same layout, same features. The Nobara notes are further down.
 

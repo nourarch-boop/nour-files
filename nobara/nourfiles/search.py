@@ -8,10 +8,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from . import plat
 from .items import Item, fold, make_item
 
 SKIP_DIRS = {"node_modules", ".git", ".cache", "__pycache__", ".Trash", ".local", ".var", "proc", "sys", "dev", "run",
              "snap", ".npm", ".cargo", ".rustup", "site-packages", ".venv", "venv", "lost+found"}
+if plat.WIN:   # each account's hidden app data and the drives' own system folders
+    SKIP_DIRS |= {"AppData", "$RECYCLE.BIN", "$Recycle.Bin", "System Volume Information"}
 LIMIT = 3000
 
 
@@ -52,7 +55,7 @@ class Searcher(QObject):
         for root in roots:
             if stop.is_set():
                 return
-            if include_roots and matches(os.path.basename(root.rstrip("/")), words) and root not in seen:
+            if include_roots and matches(plat.name_of(root), words) and root not in seen:
                 it = make_item(root)
                 if it:
                     seen.add(root)
@@ -69,12 +72,12 @@ class Searcher(QObject):
                     if not show_hidden and name.startswith("."):
                         continue
                     if matches(name, words):
-                        full = os.path.join(dirpath, name)
+                        full = plat.norm(os.path.join(dirpath, name))
                         if full in seen:
                             continue
                         seen.add(full)
                         it = make_item(full)
-                        if it:
+                        if it and (show_hidden or not it.hidden):
                             found.append(it)
                             count += 1
                 if found and time.monotonic() - last > 0.25:
@@ -93,6 +96,12 @@ class Searcher(QObject):
 
 
 def computer_roots() -> list[str]:
+    if plat.WIN:   # your own folders, then the other drives (not the Windows drive's system folders)
+        from .items import drives, home
+        roots = [home()]
+        system = plat.norm(os.environ.get("SystemDrive", "C:"))
+        roots += [d.path for d in drives() if not plat.same(d.path, system) and not d.path.startswith("//")]
+        return roots
     roots = [str(Path.home())]
     for base in ("/run/media", "/media", "/mnt"):
         if os.path.isdir(base):

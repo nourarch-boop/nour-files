@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from . import glyphs, look
+from . import glyphs, look, plat
 from .items import fold, natural_key
 from .search import SKIP_DIRS, matches
 
@@ -99,7 +99,7 @@ class GuideWalker(QObject):
             return
         queue: list[tuple[str, int]] = []
         for name, is_dir in sorted(top):
-            full = os.path.join(root, name)
+            full = plat.norm(os.path.join(root, name))
             if matches(name, words):
                 result["here"].append(full)
             if is_dir and name not in SKIP_DIRS:
@@ -115,10 +115,10 @@ class GuideWalker(QObject):
         changed = deeper = False
         limit = None
         last = time.monotonic()
-        skip = 1 if root == "/" else len(root) + 1
+        skip = len(root) if root.endswith("/") else len(root) + 1
 
         def snapshot(done: bool) -> dict:
-            rows = [Row(path, n, path[skip:].split(os.sep)) for path, n in hits.items()]
+            rows = [Row(path, n, path[skip:].split("/")) for path, n in hits.items()]
             rows.sort(key=lambda r: (len(r.rel), [natural_key(part) for part in r.rel]))
             return {"here": [], "rows": rows[:MAX_ROWS], "total": total, "folders": len(hits) + extra,
                     "done": done, "limit": limit}
@@ -147,7 +147,7 @@ class GuideWalker(QObject):
                     found += 1
                 if is_dir and name not in SKIP_DIRS:
                     if depth < MAX_DEPTH:
-                        queue.append((os.path.join(path, name), depth + 1))
+                        queue.append((plat.norm(os.path.join(path, name)), depth + 1))
                     else:
                         deeper = True
             if found:
@@ -233,8 +233,7 @@ class Guide:
         if s is None:
             return
         self._close_timer.stop()
-        root = s.root.rstrip("/") or "/"
-        inside = folder == root or folder.startswith(root if root == "/" else root + "/")
+        inside = plat.inside(folder, s.root)
         if not inside or not s.visible:
             self.close()
             return
@@ -298,7 +297,7 @@ class Guide:
     def step(self, row: Row, i: int) -> None:
         """To one folder on the row's path (0 = the first folder below where you are); the card follows."""
         if self.state is not None and 0 <= i < len(row.rel):
-            self.win.go(os.path.join(self.state.folder, *row.rel[:i + 1]))
+            self.win.go(plat.norm(os.path.join(self.state.folder, *row.rel[:i + 1])))
 
     def place(self) -> None:
         self.card.place()

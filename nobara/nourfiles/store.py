@@ -1,4 +1,5 @@
-"""Where Nour Files keeps its things: ~/.config/nour-files/ (settings, favorites, folder colours)."""
+"""Where Nour Files keeps its things: ~/.config/nour-files/ on Nobara, %APPDATA%\\Nour Files on Windows
+(settings, favorites, folder colours)."""
 from __future__ import annotations
 
 import json
@@ -8,10 +9,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from . import plat
+
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "nour-files"
+    return plat.config_dir()
 
 
 DEFAULTS = {
@@ -49,7 +51,7 @@ class Favorite:
 
     @property
     def title(self) -> str:
-        return self.label or os.path.basename(self.path.rstrip("/")) or self.path
+        return self.label or plat.name_of(self.path) or self.path
 
     @property
     def exists(self) -> bool:
@@ -96,7 +98,7 @@ class Store:
         out = []
         for row in data if isinstance(data, list) else []:
             if isinstance(row, dict) and row.get("path"):
-                out.append(Favorite(path=row["path"], added=row.get("added", ""), id=row.get("id") or str(uuid.uuid4()),
+                out.append(Favorite(path=plat.norm(row["path"]), added=row.get("added", ""), id=row.get("id") or str(uuid.uuid4()),
                                     label=row.get("label", "")))
         return out
 
@@ -108,7 +110,7 @@ class Store:
     # -- folder colours
     def load_colors(self) -> dict[str, str]:
         data = self._read("folder-colors.json", {})
-        return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
+        return {plat.norm(k): v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
 
     def save_colors(self, colors: dict[str, str]) -> None:
         self._write("folder-colors.json", colors)

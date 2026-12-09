@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QWidget
 
-from . import glyphs, items, look
+from . import glyphs, items, look, plat
 
 
 class TabPill(QWidget):
@@ -41,9 +41,9 @@ class TabPill(QWidget):
 
     def title(self) -> str:
         f = self.folder
-        if f == items.trash_dir():
+        if f and f == items.trash_dir():
             return "Trash"
-        return "Home" if f == os.path.expanduser("~") else (os.path.basename(f.rstrip("/")) or "This PC")
+        return "Home" if plat.same(f, os.path.expanduser("~")) else (plat.name_of(f) or "This PC")
 
     def _close_rect(self) -> QRectF:
         return QRectF(self.width() - 26, 8, 16, 16)

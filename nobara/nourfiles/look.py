@@ -92,7 +92,7 @@ def load_fonts() -> None:
         font_id = QFontDatabase.addApplicationFont(str(ASSETS / "fonts" / "Gelasio.ttf"))
         loaded = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
         _serif_family = loaded[0] if loaded else "serif"
-    for candidate in ("Inter", "Noto Sans", "Cantarell", "Ubuntu"):
+    for candidate in ("Inter", "Noto Sans", "Cantarell", "Ubuntu", "Segoe UI"):
         if candidate in families:
             _ui_family = candidate
             break
@@ -286,7 +286,8 @@ def stylesheet() -> str:
 
 def _asset_png(name: str, color: QColor, size: int = 14) -> str:
     """Stylesheets need a file: draw the icon once into the user's cache folder."""
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nour-files" / "ui"
+    from .plat import cache_dir
+    cache = cache_dir() / "ui"
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / f"{name}-{color.name()[1:]}.png"
     if not target.exists():

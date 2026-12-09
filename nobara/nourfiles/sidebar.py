@@ -9,7 +9,7 @@ from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from . import glyphs, items, look
+from . import glyphs, items, look, plat
 from .canvas import FAVORITE_MIME
 
 
@@ -32,7 +32,7 @@ class SidebarRow(QWidget):
         self.setFixedHeight(30)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Drop files here to move them to the Trash" if is_trash else path)
+        self.setToolTip(f"Drop files here to move them to the {plat.TRASH}" if is_trash else plat.native(path))
 
     def paintEvent(self, _):  # noqa: N802
         p = QPainter(self)
@@ -194,6 +194,9 @@ class DiskStorageBar(QWidget):
         cur = getattr(self.win, "current_folder", "") or str(Path.home())
         if not os.path.exists(cur):
             cur = str(Path.home())
+        if plat.WIN:   # the drive the folder is on: "Local Disk (C:)"
+            root = plat.norm(os.path.splitdrive(os.path.abspath(cur))[0] + "/")
+            return items.drive_title(root), root
         for drive in items.drives():
             if drive.path != "/" and items.is_inside(cur, drive.path):
                 return drive.title, drive.path

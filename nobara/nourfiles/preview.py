@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import glyphs, look, ops
+from . import glyphs, look, ops, plat
 from .delegates import _cover
 from .items import TEXT_EXTS, Item, fmt_date, fmt_size, plural
 from .thumbs import can_picture, pdf_page_image
@@ -791,7 +791,7 @@ class PreviewPanel(QFrame):
                 add("Remove from Favorites", "star", lambda: w.remove_favorites(target))
             else:
                 add("Add to Favorites", "star", lambda: w.add_favorites(target))
-            add("Show in Folder", "folder-search", lambda: w.reveal(target), "Show it in Dolphin")
+            add("Show in Folder", "folder-search", lambda: w.reveal(target), f"Show it in {plat.FILE_MANAGER}")
         self.buttons_host.updateGeometry()
 
     def set_expanded(self, expanded: bool) -> None:

@@ -9,6 +9,7 @@ from collections import OrderedDict
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
+from . import plat
 from .items import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, ext_of
 
 READABLE = None
@@ -19,6 +20,12 @@ def _ffmpeg() -> str | None:
     global _FFMPEG
     if _FFMPEG is False:
         _FFMPEG = shutil.which("ffmpeg")
+        if not _FFMPEG:
+            try:   # the Windows Setup brings its own ffmpeg (imageio-ffmpeg)
+                import imageio_ffmpeg
+                _FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                _FFMPEG = None
     return _FFMPEG or None
 
 
@@ -54,7 +61,8 @@ def _ffmpeg_frame(path: str, longest: int, seek: str | None) -> QImage | None:
         cmd += ["-vf", f"scale='if(gt(iw,ih),min(iw,{longest}),-1)':'if(gt(iw,ih),-1,min(ih,{longest}))'"]
     cmd += ["-f", "image2pipe", "-vcodec", "png", "pipe:1"]
     try:
-        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8,
+                             **plat.quiet())
     except (OSError, subprocess.SubprocessError):
         return None
     if res.returncode != 0 or not res.stdout:
@@ -122,10 +130,12 @@ def recent_pictures(folder: str, limit: int = 4) -> list[str]:
             for e in it:
                 if e.name.startswith(".") or not e.is_file():
                     continue
+                if plat.WIN and plat.hidden(e.name, e.stat()):
+                    continue
                 ext = ext_of(e.name)
                 if ext in IMAGE_EXTS and ext in qt_readable():
                     try:
-                        found.append((e.stat().st_mtime, e.path))
+                        found.append((e.stat().st_mtime, plat.norm(e.path)))
                     except OSError:
                         pass
     except OSError:

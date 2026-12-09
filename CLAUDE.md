@@ -1,9 +1,13 @@
 # Nour Files V1.0 · notes for Claude
 
-A file browser with favorites and big previews, in two versions that should look and behave the same:
+A file browser with favorites and big previews, in versions that should look and behave the same:
 - **Mac**: `Sources/*.swift` (SwiftUI in an AppKit window), `./build.sh` → `~/Applications/Nour Files.app`.
 - **Nobara OS** (the owner's Linux PC, Fedora-based, KDE Plasma 6): `nobara/` (Python 3.12, PySide6 6.12, PyMuPDF).
   Shipped as one self-contained `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (own Python + libraries, per-user install).
+- **Windows 10/11**: the SAME Python code as Nobara (`nobara/nourfiles`), with `plat.py` (paths, names, folders) and
+  `winapps.py` (Open With from the registry, File Explorer, Recycle Bin, wallpaper). Shipped as one
+  `Nour-Files-V1.0-Windows-x64-Full-Setup.exe` (own Python 3.12 embeddable + PySide6 + PyMuPDF + imageio-ffmpeg,
+  per-user install to %LOCALAPPDATA%\Programs\Nour Files, /S quiet) built by `windows/build-windows-full.py` (NSIS).
 
 ## Working with the owner
 Nour, architect at Richmind. Not a programmer: describes wishes in plain words and judges by eye; wants results
@@ -28,6 +32,18 @@ folder colours. Palettes live in `Sources/Theme.swift` and `nobara/nourfiles/loo
 - Folder colours kept only by Nour Files (`folder-colors.json`), never written into folders (shared OneDrive).
 - Open With… lists the apps, default first; "Always open .ext with" also sets the system default.
 - Favorites reorder by dragging; a favorite drag never moves the folder itself.
+
+## Windows rules (keep)
+- Paths inside the app are ALWAYS forward-slash ("C:/Users/…"): pass anything from os.path.join / os.walk /
+  abspath through `plat.norm()`; compare with `plat.same()` / `plat.inside()`; tops of drives via `plat.is_root()`,
+  `plat.parent()`; show/copy with `plat.native()`. Hidden = dot names + Windows hidden/system attribute.
+- Settings `%APPDATA%\Nour Files`, caches/wallpaper `%LOCALAPPDATA%\Nour Files`; `NOUR_FILES_HOME` redirects all (tests).
+- RAR/7z: Windows' own libarchive (`archiveint.dll`, wide-char calls), then `tar.exe`. Cut/copy talk to File
+  Explorer via "Preferred DropEffect". Helper programs run with `plat.quiet()` (no console flashes under pythonw).
+- Windows guards default apps: "Always open with" is kept by Nour Files; "More apps…" opens Windows' own box.
+- Test: the GitHub Action "Windows build and test" (push to Enhancement-* or by hand) builds the Setup on
+  windows-latest, installs it /S, runs the self-test (RAR5 + RAR4), a real-window picture, uninstalls, and puts
+  Setup + results on the DRAFT release "Windows test build" (tag windows-ci). Share the Setup that passed there.
 
 ## Mac signing trap
 The keychain has a REVOKED "Apple Development" certificate that `security find-identity` still lists first;
