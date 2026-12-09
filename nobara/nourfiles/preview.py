@@ -470,7 +470,7 @@ class PreviewPanel(QFrame):
         kinds = sorted({i.kind for i in items})
         self._row("Kinds", ", ".join(kinds[:6]) + ("…" if len(kinds) > 6 else ""))
         where = {i.parent for i in items}
-        self._row("Where", next(iter(where)) if len(where) == 1 else plural(len(where), "folder"))
+        self._row("Where", plat.native(next(iter(where))) if len(where) == 1 else plural(len(where), "folder"))
         self._buttons(None)
 
     def _show_one(self, it: Item) -> None:
@@ -721,7 +721,7 @@ class PreviewPanel(QFrame):
         if it.created:
             self._row("Created", fmt_date(it.created, True))
         self._row("Modified", fmt_date(it.modified, True))
-        self._row("Where", it.parent)
+        self._row("Where", plat.native(it.parent))
 
     def _info_ready(self, path: str, rows: list) -> None:
         if self.current is None or self.current.path != path:
