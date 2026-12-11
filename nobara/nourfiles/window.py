@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QMimeData, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QMimeData, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
@@ -45,6 +45,16 @@ class Tab:
         self.forward: list[str] = []
         self.selection: list[str] = []
         self.scroll = 0
+
+
+class FolderTitle(QLabel):
+    """The folder's big name: a click shows its full path in the top row for a moment."""
+    clicked = Signal()
+
+    def mousePressEvent(self, ev):  # noqa: N802
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(ev)
 
 
 class TopRow(QWidget):
@@ -329,8 +339,9 @@ class MainWindow(QMainWindow):
         self.search_eyebrow = look.SectionLabel("")
         head.addWidget(self.search_eyebrow)
         row = QHBoxLayout()
-        self.folder_title = QLabel("")
+        self.folder_title = FolderTitle("")
         self.folder_title.setFont(look.serif(24))
+        self.folder_title.clicked.connect(lambda: None if self.search_active() else self.crumbs.show_full_path())
         self.folder_path = look.MutedLabel("", 12)
         self.folder_path.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.folder_path.setMinimumWidth(40)
@@ -886,10 +897,14 @@ class MainWindow(QMainWindow):
             n = len(self.search_results)
             more = "  ·  searching…" if self.search_running else ("  ·  stopped at 3000" if self.search_limited else "")
             self.folder_path.setText(f"{plural(n, 'result')}{more}")
+            self.folder_title.setCursor(Qt.CursorShape.ArrowCursor)
+            self.folder_title.setToolTip("")
         else:
             self.search_eyebrow.hide()
             folder = self.current_folder
             self.folder_title.setText(self.folder_name(folder))
+            self.folder_title.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.folder_title.setToolTip("Show the full path")
             parent = plat.parent(folder)
             fm = self.folder_path.fontMetrics()
             self.folder_path.setText(fm.elidedText(self.short_path(parent) if not plat.is_root(folder) else "",

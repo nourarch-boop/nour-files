@@ -32,6 +32,10 @@ folder colours. Palettes live in `Sources/Theme.swift` and `nobara/nourfiles/loo
 - Folder colours kept only by Nour Files (`folder-colors.json`), never written into folders (shared OneDrive).
 - Open With… lists the apps, default first; "Always open .ext with" also sets the system default.
 - Favorites reorder by dragging; a favorite drag never moves the folder itself.
+- Click the folder you are in (last crumb or the big folder name) = its full path in the top row for a moment,
+  selected for Ctrl+C (`topbar.Breadcrumbs.show_full_path`). Nobara/Windows only so far; the Mac still needs it.
+- File pictures: thumbnail first, then the system's own icon (program logos, File Explorer's icon per kind), then
+  Nour's labelled page when the system has only its blank page (`fileicons.py`). Nobara/Windows only so far.
 
 ## Windows rules (keep)
 - Paths inside the app are ALWAYS forward-slash ("C:/Users/…"): pass anything from os.path.join / os.walk /

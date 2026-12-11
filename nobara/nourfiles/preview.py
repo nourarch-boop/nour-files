@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import glyphs, look, ops, plat
+from . import fileicons, glyphs, look, ops, plat
 from .delegates import _cover
 from .items import TEXT_EXTS, Item, fmt_date, fmt_size, plural
 from .thumbs import can_picture, pdf_page_image
@@ -509,7 +509,8 @@ class PreviewPanel(QFrame):
             except OSError as exc:
                 self.text.setPlainText(str(exc))
         else:
-            self.stage.painter_fn = lambda p, r, it=it: glyphs.for_item(p, r, it.category, it.ext)
+            self.stage.painter_fn = lambda p, r, it=it: (fileicons.paint(p, r, it)
+                                                         or glyphs.for_item(p, r, it.category, it.ext))
         self._details(it)
         self._buttons(it)
 

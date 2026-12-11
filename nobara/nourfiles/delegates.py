@@ -6,7 +6,7 @@ import os
 from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 
-from . import glyphs, look
+from . import fileicons, glyphs, look
 from .canvas import FAVORITE_MIME, Entry, elide, two_lines
 from .items import fmt_date, fmt_size, plural
 
@@ -62,7 +62,8 @@ def _cover(p: QPainter, pm: QPixmap, box: QRectF, radius: float) -> None:
 
 
 def draw_picture(p: QPainter, ctx, item, box: QRectF, framed: bool = True) -> None:
-    """Thumbnail when there is one, otherwise the drawn icon for its kind."""
+    """Thumbnail when there is one, otherwise the file's own icon (a program's logo, its kind's icon), otherwise
+    the drawn icon for its kind."""
     pm = None
     if not item.is_dir:
         pm = ctx.thumbs.get(item.path, max(box.width(), box.height()) * 2)
@@ -88,6 +89,8 @@ def draw_picture(p: QPainter, ctx, item, box: QRectF, framed: bool = True) -> No
                 p.setPen(QPen(QColor(0, 0, 0, 28), 1))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
+        return
+    if fileicons.paint(p, box, item):
         return
     glyphs.for_item(p, box, item.category, item.ext, ctx.folder_color(item.path) if item.is_dir else None)
 

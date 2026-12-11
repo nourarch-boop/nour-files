@@ -205,6 +205,40 @@ def _windows_apps(win, F, shot, dialogs) -> None:
                 pass
 
 
+def _windows_icons(win, F, shot) -> None:
+    """Every file shows its own picture: a program its logo, a kind Windows knows the icon File Explorer shows,
+    a kind nobody knows Nour's page with its name (not Windows' blank page)."""
+    from PySide6.QtGui import QGuiApplication
+    from . import fileicons
+    from .items import make_item
+    if QGuiApplication.platformName() == "offscreen":
+        check(True, "File icon test skipped (offscreen: Windows hands out its icons only to a real window)")
+        return
+    program = make_item(S(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")))
+    known, unknown = f"{F}/tools.bat", f"{F}/settings backup.nourdata"
+    Path(known).write_text("rem test\n", encoding="utf-8")
+    Path(unknown).write_text("{}", encoding="utf-8")
+    try:
+        exe_icon = fileicons.get(program, 48) if program else None
+        bat_icon = fileicons.get(make_item(known), 48)
+        check(exe_icon is not None and not exe_icon.isNull(), "A program (.exe) shows its own logo")
+        check(bat_icon is not None, "A kind Windows knows (.bat) shows Windows' icon for it")
+        check(exe_icon is not None and bat_icon is not None and exe_icon.toImage() != bat_icon.toImage(),
+              "…and the program's logo is not that kind's icon")
+        check(fileicons.get(make_item(unknown), 48) is None,
+              "A kind no app is set for gets Nour's page with its name on it, not Windows' blank page")
+        big = fileicons.get(program, 256) if program else None
+        check(big is not None and big.width() >= 32, f"Big tiles get a big icon ({big.width() if big else 0} px)")
+        view = win.settings["view"]
+        win.go(F)
+        win.set_view("list")
+        shot("07b file icons, list.png")
+        win.set_view(view)
+    finally:
+        for f in (known, unknown):
+            os.remove(f)
+
+
 def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     from . import apps, dialogs, ops
     from .__main__ import parse
@@ -281,6 +315,28 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     check(win.current_folder == f"{F}/BACK UP", "Double-click opens a folder")
     win.go_up()
     check(win.current_folder == F, "Up goes to the enclosing folder")
+
+    # --- the full path of the folder, for a moment
+    from .topbar import Crumb
+    crumbs = win.crumbs
+    last = [crumbs.lay.itemAt(i).widget() for i in range(crumbs.lay.count())
+            if isinstance(crumbs.lay.itemAt(i).widget(), Crumb)][-1]
+    QTest.mouseClick(last, Qt.MouseButton.LeftButton)
+    check(crumbs.full_path_shown() and crumbs.field.isVisible() and not crumbs.crumb_host.isVisible()
+          and crumbs.field.text() == plat.native(F) and crumbs.field.selectedText() == plat.native(F),
+          "A click on the folder in the top row shows its full path, selected for Ctrl+C")
+    check(win.current_folder == F, "…and stays in the folder")
+    shot("02b full path.png")
+    QTest.keyClick(crumbs.field, Qt.Key.Key_Escape)
+    check(not crumbs.field.isVisible() and crumbs.crumb_host.isVisible(), "Esc puts the folder names back")
+    QTest.mouseClick(win.folder_title, Qt.MouseButton.LeftButton)
+    check(crumbs.full_path_shown(), "A click on the big folder name shows the full path too")
+    check(wait_until(lambda: not crumbs.field.isVisible(), crumbs.SHOW_MS + 3000), "…and it goes away by itself")
+    win.go(f"{F}/BACK UP")
+    QTest.mouseClick([crumbs.lay.itemAt(i).widget() for i in range(crumbs.lay.count())
+                      if isinstance(crumbs.lay.itemAt(i).widget(), Crumb)][-1], Qt.MouseButton.LeftButton)
+    win.go_up()
+    check(not crumbs.full_path_shown() and crumbs.crumb_host.isVisible(), "Going to another folder puts the names back")
 
     # --- video and sound (Qt Multimedia with its own FFmpeg)
     try:
@@ -417,6 +473,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     # --- Open With: apps from .desktop files, Always → mimeapps.list
     if plat.WIN:
         _windows_apps(win, F, shot, dialogs)
+        _windows_icons(win, F, shot)
     else:
         apps.all_apps(refresh=True)
         txt = f"{F}/notes.txt"

@@ -125,6 +125,15 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   screen around the menu bar and Dock (like the green button's Fill); double-click again to go back.
   Also View ▸ Fill Screen (⌃⌘F); real full screen stays in View ▸ Full Screen.
 - First launch: a welcome dialog that asks macOS for Desktop, Documents, Downloads, OneDrive access.
+- **Full path, for a moment** (Nobara and Windows; not on the Mac yet): click the folder you are in — the last
+  name in the top row, or the big folder name — and the top row shows its whole path (`C:\Projects\Oystra\Drawings`),
+  selected, so Ctrl+C copies it. It goes back to the names after 6 s (2.5 s after the mouse leaves it; it stays while
+  the mouse is on it), on Esc / Return, a click elsewhere, or going to another folder. Long paths get smaller letters.
+- **Every file shows its own picture** (Nobara and Windows; not on the Mac yet): photos, PDFs and videos keep their
+  thumbnails; programs show their own logo (.exe, shortcuts, .ico…), every other kind the icon File Explorer shows
+  for it (on Nobara: the desktop theme's icon for its type). A kind no app is set for, where Windows has only its
+  blank page (.json, .winmd…), gets Nour's page with the kind written on it. In the list, the icons, favorites and
+  the preview. Code: `nobara/nourfiles/fileicons.py`.
 
 ## App icon
 
