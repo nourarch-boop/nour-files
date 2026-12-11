@@ -105,11 +105,100 @@ def zipper(p: QPainter, rect: QRectF) -> None:
     p.restore()
 
 
+def play_badge(p: QPainter, rect: QRectF) -> None:
+    """Small translucent play-button badge centered on a video thumbnail."""
+    side = min(rect.width(), rect.height())
+    d = max(12.0, min(36.0, side * 0.42))
+    cx, cy = rect.center().x(), rect.center().y()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(255, 255, 255, 190), max(1.0, d * 0.06)))
+    p.setBrush(QColor(18, 20, 24, 155))
+    p.drawEllipse(QPointF(cx, cy), d / 2, d / 2)
+    tri = QPainterPath()
+    r = d * 0.22
+    tri.moveTo(cx - r * 0.65, cy - r)
+    tri.lineTo(cx + r * 1.15, cy)
+    tri.lineTo(cx - r * 0.65, cy + r)
+    tri.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 240))
+    p.drawPath(tri)
+    p.restore()
+
+
+def video(p: QPainter, rect: QRectF, ext: str = "") -> None:
+    """A dark rounded media frame with a play triangle (fallback while loading or when no frame exists)."""
+    side = min(rect.width(), rect.height())
+    w = min(rect.width(), side * 1.18) if rect.width() > rect.height() * 1.1 else side * 0.92
+    h = min(rect.height(), w * 0.78) if rect.width() > rect.height() * 1.1 else side * 0.92
+    box = QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h)
+    radius = max(3.0, min(10.0, min(w, h) * 0.16))
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    grad = QLinearGradient(box.topLeft(), box.bottomLeft())
+    if look.p.dark:
+        grad.setColorAt(0, QColor("#3A3E48"))
+        grad.setColorAt(1, QColor("#262930"))
+    else:
+        grad.setColorAt(0, QColor("#3D424D"))
+        grad.setColorAt(1, QColor("#272B33"))
+    p.setPen(QPen(QColor(0, 0, 0, 50), 1))
+    p.setBrush(grad)
+    p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+    play_box = box.adjusted(0, 0, 0, -h * 0.18) if (ext and w > 40) else box
+    play_badge(p, play_box)
+    if ext and w > 40:
+        f = look.ui(max(7, min(12, w * 0.14)), look.SEMI)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
+        p.setFont(f)
+        p.setPen(QColor(255, 255, 255, 185))
+        p.drawText(QRectF(box.left(), box.bottom() - h * 0.28, w, h * 0.24), Qt.AlignmentFlag.AlignCenter, ext.upper()[:5])
+    p.restore()
+
+
+def audio(p: QPainter, rect: QRectF, ext: str = "") -> None:
+    """A soft rounded audio card with a crisp waveform glyph (fallback when no embedded cover art exists)."""
+    side = min(rect.width(), rect.height()) * 0.92
+    box = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
+    radius = max(3.0, min(10.0, side * 0.18))
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    grad = QLinearGradient(box.topLeft(), box.bottomLeft())
+    if look.p.dark:
+        grad.setColorAt(0, QColor("#363B47"))
+        grad.setColorAt(1, QColor("#282C36"))
+        fg = QColor("#DCE2F0")
+    else:
+        grad.setColorAt(0, QColor("#ECEFF5"))
+        grad.setColorAt(1, QColor("#DDE2EC"))
+        fg = QColor("#3B4254")
+    p.setPen(QPen(look.p.border_strong if not look.p.dark else look.p.border, 1))
+    p.setBrush(grad)
+    p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+    has_label = bool(ext and side > 40)
+    icon_sz = max(12, int(side * (0.44 if has_label else 0.58)))
+    pm = look.pixmap("audio-waveform", fg, icon_sz)
+    iy = box.center().y() - (side * 0.10 if has_label else 0)
+    p.drawPixmap(QRectF(box.center().x() - icon_sz / 2, iy - icon_sz / 2, icon_sz, icon_sz), pm, QRectF(pm.rect()))
+    if has_label:
+        f = look.ui(max(7, min(12, side * 0.14)), look.SEMI)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
+        p.setFont(f)
+        p.setPen(look.p.muted)
+        p.drawText(QRectF(box.left(), box.bottom() - side * 0.28, side, side * 0.24), Qt.AlignmentFlag.AlignCenter, ext.upper()[:5])
+    p.restore()
+
+
 def for_item(p: QPainter, rect: QRectF, category: str, ext: str, color: QColor | None = None) -> None:
     if category == "folder":
         folder(p, rect, color)
     elif category == "archive":
         zipper(p, rect)
+    elif category == "video":
+        video(p, rect, ext)
+    elif category == "audio":
+        audio(p, rect, ext)
     else:
         document(p, rect, ext)
 

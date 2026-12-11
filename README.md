@@ -1,14 +1,14 @@
 # Nour Files V1.0
 
 Your folders, favorite places and big previews in the Nour look (soft grey, Georgia headlines, one card button
-per window, fixed bottom strip for actions, optional Photoshop Style) — for the **Mac** and for **Nobara OS**.
+per window, fixed bottom strip for actions, optional Photoshop Style) — for the **Mac**, **Nobara OS** and **Windows**.
 
-| | Mac | Nobara OS (Linux, KDE Plasma) |
-|---|---|---|
-| Code | `Sources/` (Swift / SwiftUI) | `nobara/` (Python 3.12 + Qt 6 / PySide6) |
-| Build | `./build.sh` | `nobara/packaging/build-nobara.sh`, or the GitHub Action "Nobara build and test" |
-| Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) |
-| Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` |
+| | Mac | Nobara OS (Linux, KDE Plasma) | Windows 10 / 11 (64-bit) |
+|---|---|---|---|
+| Code | `Sources/` (Swift / SwiftUI) | `nobara/` (Python 3.12 + Qt 6 / PySide6) | the same `nobara/` code (`plat.py`, `winapps.py`) |
+| Build | `./build.sh` | `nobara/packaging/build-nobara.sh`, or the GitHub Action "Nobara build and test" | `windows/build-windows-full.py`, or the GitHub Action "Windows build and test" |
+| Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) | `Nour-Files-V1.0-Windows-x64-Full-Setup.exe` (one file, everything inside; `.zip` copy for email) |
+| Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` | `%APPDATA%\Nour Files\` |
 
 Same globe icon (design B "Nour Grey"), same layout, same features. The Nobara notes are further down.
 
@@ -125,6 +125,15 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   screen around the menu bar and Dock (like the green button's Fill); double-click again to go back.
   Also View ▸ Fill Screen (⌃⌘F); real full screen stays in View ▸ Full Screen.
 - First launch: a welcome dialog that asks macOS for Desktop, Documents, Downloads, OneDrive access.
+- **Full path, for a moment** (Nobara and Windows; not on the Mac yet): click the folder you are in — the last
+  name in the top row, or the big folder name — and the top row shows its whole path (`C:\Projects\Oystra\Drawings`),
+  selected, so Ctrl+C copies it. It goes back to the names after 6 s (2.5 s after the mouse leaves it; it stays while
+  the mouse is on it), on Esc / Return, a click elsewhere, or going to another folder. Long paths get smaller letters.
+- **Every file shows its own picture** (Nobara and Windows; not on the Mac yet): photos, PDFs and videos keep their
+  thumbnails; programs show their own logo (.exe, shortcuts, .ico…), every other kind the icon File Explorer shows
+  for it (on Nobara: the desktop theme's icon for its type). A kind no app is set for, where Windows has only its
+  blank page (.json, .winmd…), gets Nour's page with the kind written on it. In the list, the icons, favorites and
+  the preview. Code: `nobara/nourfiles/fileicons.py`.
 
 ## App icon
 

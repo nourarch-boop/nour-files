@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 
+from .plat import norm
+
 
 def parse(argv: list[str]):
     ap = argparse.ArgumentParser(prog="nour-files", description="Nour Files — folders, favorites and previews.")
@@ -36,13 +38,13 @@ def parse(argv: list[str]):
     if o.folder and not o.open:
         o.open = o.folder
     if o.open:
-        o.open = os.path.abspath(os.path.expanduser(o.open))
+        o.open = norm(os.path.abspath(os.path.expanduser(o.open)))
         if os.path.isfile(o.open):
             o.select.append(o.open)
-            o.open = os.path.dirname(o.open)
+            o.open = norm(os.path.dirname(o.open))
         o.workspace = o.workspace or "browse"
-    o.select = [os.path.abspath(os.path.expanduser(s)) for s in o.select]
-    o.tabs = [os.path.abspath(os.path.expanduser(t)) for t in o.tabs]
+    o.select = [norm(os.path.abspath(os.path.expanduser(s))) for s in o.select]
+    o.tabs = [norm(os.path.abspath(os.path.expanduser(t))) for t in o.tabs]
     if o.size:
         w, _, h = o.size.lower().partition("x")
         o.size = (int(w), int(h))

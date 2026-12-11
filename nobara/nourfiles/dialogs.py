@@ -10,7 +10,7 @@ from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget)
 
-from . import VERSION, apps, look, ops
+from . import VERSION, apps, look, ops, plat
 
 PALETTES = [
     ("Architectural", ["#E11D48", "#EA580C", "#D97706", "#CA8A04", "#16A34A", "#0D9488", "#0284C7", "#2563EB",
@@ -131,8 +131,8 @@ class MessageDialog(NourDialog):
 def about(parent) -> None:
     d = MessageDialog(parent, "About", f"Nour Files V{VERSION}",
                       "Your folders, favorites and previews in the Nour look.<br><br>"
-                      "Nobara OS edition · made by Richmind with Claude.<br>"
-                      "Settings and favorites are kept in ~/.config/nour-files.")
+                      f"{plat.EDITION} · made by Richmind with Claude.<br>"
+                      f"Settings and favorites are kept in {plat.config_label()}.")
     d.exec()
 
 
@@ -299,6 +299,12 @@ class OpenWithDialog(NourDialog):
         self.all_btn = look.quiet("Show every app", "layout-grid")
         self.all_btn.clicked.connect(self._toggle_all)
         self.extra.addWidget(self.all_btn)
+        self.use_windows = False
+        if plat.WIN:   # Windows' own list: every app, the Store apps, and "Always use this app" for File Explorer
+            more = look.quiet("More apps…", "external-link")
+            more.setToolTip("Windows' own Open with list — tick “Always” there to make it the default in File Explorer too")
+            more.clicked.connect(self._windows_list)
+            self.extra.addWidget(more)
         self.always = QCheckBox()
         self.always.setFont(look.ui(13))
         self.always.setVisible(bool(self.ext))
@@ -316,6 +322,10 @@ class OpenWithDialog(NourDialog):
             if self.list.count():
                 self.list.setCurrentRow(0)
         self._changed()
+
+    def _windows_list(self) -> None:
+        self.use_windows = True
+        self.reject()
 
     def _toggle_all(self) -> None:
         self.showing_all = not self.showing_all

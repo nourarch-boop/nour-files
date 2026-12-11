@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QWidget
 
-from . import glyphs, items, look
+from . import glyphs, items, look, plat
 
 
 class TabPill(QWidget):
@@ -25,10 +25,15 @@ class TabPill(QWidget):
         self.setFixedHeight(32)
         self.setMinimumWidth(120)
         self.setMaximumWidth(190)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self):  # noqa: N802
+        from PySide6.QtGui import QFontMetrics
+        w = QFontMetrics(look.ui(13, look.SEMI)).horizontalAdvance(self.title()) + 58
+        return QSize(max(120, min(190, w)), 32)
 
     @property
     def folder(self) -> str:
@@ -36,7 +41,9 @@ class TabPill(QWidget):
 
     def title(self) -> str:
         f = self.folder
-        return "Home" if f == os.path.expanduser("~") else (os.path.basename(f.rstrip("/")) or "This PC")
+        if f and f == items.trash_dir():
+            return "Trash"
+        return "Home" if plat.same(f, os.path.expanduser("~")) else (plat.name_of(f) or "This PC")
 
     def _close_rect(self) -> QRectF:
         return QRectF(self.width() - 26, 8, 16, 16)
@@ -159,14 +166,19 @@ class TabStrip(QWidget):
             self.row.addWidget(pill)
             self.pills.append(pill)
         self.row.addStretch(1)
-        width = sum(140 for _ in self.pills) + 6 * len(self.pills)
+        self._fit_area()
+
+    def _fit_area(self) -> None:
+        width = sum(p.sizeHint().width() for p in self.pills) + 6 * max(0, len(self.pills) - 1)
         self.area.setMinimumWidth(min(width, 190 * 2))
-        self.area.setMaximumWidth(max(200, len(self.pills) * 196))
+        self.area.setMaximumWidth(max(120, width))
 
     def refresh(self) -> None:
         for i, pill in enumerate(self.pills):
             pill.active = i == self.win.tab_index
+            pill.updateGeometry()
             pill.update()
+        self._fit_area()
 
     def wheelEvent(self, ev):  # noqa: N802
         sb = self.area.horizontalScrollBar()
@@ -177,7 +189,7 @@ class TabStrip(QWidget):
 
 
 class Crumb(QPushButton):
-    """One part of the path: click to go there, drop files on it to move them in."""
+    """One part of the path: click to go there (the folder you are in: see its full path), drop files on it."""
 
     def __init__(self, win, title: str, path: str, last: bool):
         super().__init__(title)
@@ -187,8 +199,9 @@ class Crumb(QPushButton):
         self.setFont(look.ui(13, look.SEMI if last else look.MEDIUM))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAcceptDrops(True)
-        self.setToolTip(path)
-        self.clicked.connect(lambda: win.go(path))
+        self.setToolTip("Show the full path" if last else plat.native(path))
+        if not last:
+            self.clicked.connect(lambda: win.go(path))
 
     def dragEnterEvent(self, ev):  # noqa: N802
         if ev.mimeData().hasUrls():
@@ -210,23 +223,127 @@ class Crumb(QPushButton):
             self.win.drop_into(paths, self.path, ev.modifiers())
 
 
+class PathField(QLineEdit):
+    """The folder's whole path, read-only and selected, so Ctrl+C copies it. Esc, Return or a click elsewhere: done."""
+    done = Signal()
+    hovered = Signal(bool)
+
+    def event(self, ev):
+        # Esc belongs to this field while it shows (the window's Esc would clear the selection instead)
+        if ev.type() == QEvent.Type.ShortcutOverride and ev.key() == Qt.Key.Key_Escape:
+            ev.accept()
+            return True
+        return super().event(ev)
+
+    def keyPressEvent(self, ev):  # noqa: N802
+        if ev.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.done.emit()
+            return
+        super().keyPressEvent(ev)
+
+    def focusOutEvent(self, ev):  # noqa: N802
+        super().focusOutEvent(ev)
+        # its own right-click menu (Copy) and switching windows keep it; the timer still ends it
+        if ev.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self.done.emit()
+
+    def enterEvent(self, _):  # noqa: N802
+        self.hovered.emit(True)
+
+    def leaveEvent(self, _):  # noqa: N802
+        self.hovered.emit(False)
+
+
 class Breadcrumbs(QWidget):
+    SHOW_MS = 6000     # the full path stays this long after a click…
+    LEAVE_MS = 2500    # …or this long after the mouse leaves it (it stays while the mouse is on it)
+
     def __init__(self, win):
         super().__init__()
         self.win = win
-        self.lay = QHBoxLayout(self)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.crumb_host = QWidget()
+        self.lay = QHBoxLayout(self.crumb_host)
         self.lay.setContentsMargins(0, 0, 0, 0)
         self.lay.setSpacing(1)
+        outer.addWidget(self.crumb_host, 1)
+        self.field = PathField()
+        self.field.setReadOnly(True)
+        self.field.setFixedHeight(30)
+        self.field.setFont(look.ui(13, look.MEDIUM))
+        self.field.setToolTip("The full path of this folder · Ctrl+C copies it")
+        self.field.done.connect(self.hide_full_path)
+        self.field.hovered.connect(self._hover)
+        self.field.hide()
+        outer.addWidget(self.field, 1)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide_full_path)
+        self._showing = False
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.path = ""
 
     def set_path(self, path: str) -> None:
+        if path != self.path:
+            self.hide_full_path()
         self.path = path
         self._build()
+
+    # ---------------------------------------------------------------- the full path, for a moment
+
+    def full_path_shown(self) -> bool:
+        return self._showing
+
+    def show_full_path(self) -> None:
+        if not self.path:
+            return
+        self._showing = True
+        full = plat.native(self.path)
+        self.field.setText(full)
+        self.field.setToolTip(f"{full}\nCtrl+C copies it")
+        self._fit_field()
+        self.crumb_host.hide()
+        self.field.show()
+        self.field.setFocus(Qt.FocusReason.MouseFocusReason)
+        self.field.selectAll()
+        self._timer.start(self.SHOW_MS)
+
+    def _fit_field(self) -> None:
+        """A long path gets smaller letters (down to 11 px); if it is longer still, its end (this folder) shows."""
+        from PySide6.QtGui import QFontMetrics
+        room = self.width() - 24     # the field's padding and border
+        font = look.ui(13, look.MEDIUM)
+        for size in (13, 12, 11):
+            font = look.ui(size, look.MEDIUM)
+            if QFontMetrics(font).horizontalAdvance(self.field.text()) <= room:
+                break
+        self.field.setFont(font)
+
+    def hide_full_path(self) -> None:
+        if not self._showing:
+            return
+        self._showing = False
+        self._timer.stop()
+        if self.field.hasFocus():
+            self.win.active_canvas().setFocus()
+        self.field.hide()
+        self.crumb_host.show()
+
+    def _hover(self, inside: bool) -> None:
+        if not self._showing:
+            return
+        if inside:
+            self._timer.stop()
+        else:
+            self._timer.start(self.LEAVE_MS)
 
     def resizeEvent(self, e):  # noqa: N802
         super().resizeEvent(e)
         self._build()
+        if self._showing:
+            self._fit_field()
 
     def _build(self) -> None:
         look.clear_layout(self.lay)
@@ -249,7 +366,10 @@ class Breadcrumbs(QWidget):
                     dots.setStyleSheet(f"color: {look.p.hex['muted']};")
                     self.lay.addWidget(dots)
                     self.lay.addWidget(self._chev())
-            crumb = Crumb(self.win, title if len(title) < 34 else title[:14] + "…" + title[-14:], path, i == len(shown) - 1)
+            last = i == len(shown) - 1
+            crumb = Crumb(self.win, title if len(title) < 34 else title[:14] + "…" + title[-14:], path, last)
+            if last:
+                crumb.clicked.connect(self.show_full_path)
             self.lay.addWidget(crumb)
             if i < len(shown) - 1:
                 self.lay.addWidget(self._chev())

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import os
+import shutil
+from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QDrag, QPainter, QPen, QPixmap
+from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDrag, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from . import glyphs, items, look
+from . import glyphs, items, look, plat
 from .canvas import FAVORITE_MIME
 
 
@@ -15,13 +17,14 @@ class SidebarRow(QWidget):
     clicked = Signal()
     menu = Signal(QPoint)
 
-    def __init__(self, win, title: str, icon_name: str, path: str, fav_id: str | None = None):
+    def __init__(self, win, title: str, icon_name: str, path: str, fav_id: str | None = None, is_trash: bool = False):
         super().__init__()
         self.win = win
         self.title = title
         self.icon_name = icon_name
         self.path = path
         self.fav_id = fav_id
+        self.is_trash = is_trash
         self.selected = False
         self.hover = False
         self.dropping = False
@@ -29,7 +32,7 @@ class SidebarRow(QWidget):
         self.setFixedHeight(30)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(path)
+        self.setToolTip(f"Drop files here to move them to the {plat.TRASH}" if is_trash else plat.native(path))
 
     def paintEvent(self, _):  # noqa: N802
         p = QPainter(self)
@@ -48,8 +51,8 @@ class SidebarRow(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(look.p.surface_alt)
             p.drawRoundedRect(r, radius, radius)
-        exists = os.path.exists(self.path)
-        tint = self.win.folder_color(self.path)
+        exists = True if self.is_trash else os.path.exists(self.path)
+        tint = None if self.is_trash else self.win.folder_color(self.path)
         box = QRectF(9, 7, 17, 16)
         if tint is not None and os.path.isdir(self.path):
             glyphs.folder(p, box, tint)
@@ -113,23 +116,32 @@ class SidebarRow(QWidget):
             dragged = bytes(md.data(FAVORITE_MIME)).decode("utf-8").split("\n")[0]
             if dragged != self.path:
                 self.win.reorder_favorite(dragged, self.path)
-        elif md.hasUrls() and os.path.isdir(self.path):
-            paths = {u.toLocalFile() for u in md.urls()}
-            if self.path in paths:
+        elif md.hasUrls() and (self.is_trash or os.path.isdir(self.path)):
+            paths = {u.toLocalFile() for u in md.urls() if u.isLocalFile()}
+            if not paths or self.path in paths:
+                ev.ignore()
+                return
+            if self.is_trash and all(items.is_inside(p, self.path) for p in paths):
                 ev.ignore()
                 return
             self.dropping = True
             self.update()
-            ev.setDropAction(Qt.DropAction.CopyAction if ev.modifiers() & Qt.KeyboardModifier.ControlModifier
-                             else Qt.DropAction.MoveAction)
+            if self.is_trash:
+                ev.setDropAction(Qt.DropAction.MoveAction)
+            else:
+                ev.setDropAction(Qt.DropAction.CopyAction if ev.modifiers() & Qt.KeyboardModifier.ControlModifier
+                                 else Qt.DropAction.MoveAction)
             ev.accept()
         else:
             ev.ignore()
 
     def dragMoveEvent(self, ev):  # noqa: N802
         if ev.mimeData().hasUrls() and self.dropping:
-            ev.setDropAction(Qt.DropAction.CopyAction if ev.modifiers() & Qt.KeyboardModifier.ControlModifier
-                             else Qt.DropAction.MoveAction)
+            if self.is_trash:
+                ev.setDropAction(Qt.DropAction.MoveAction)
+            else:
+                ev.setDropAction(Qt.DropAction.CopyAction if ev.modifiers() & Qt.KeyboardModifier.ControlModifier
+                                 else Qt.DropAction.MoveAction)
             ev.accept()
         elif ev.mimeData().hasFormat(FAVORITE_MIME):
             ev.acceptProposedAction()
@@ -147,12 +159,118 @@ class SidebarRow(QWidget):
             return
         paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
         if paths:
-            ev.setDropAction(Qt.DropAction.CopyAction)
-            ev.accept()
-            self.win.drop_into(paths, self.path, ev.modifiers())
+            if self.is_trash:
+                ev.setDropAction(Qt.DropAction.MoveAction)
+                ev.accept()
+                self.win.trash_paths(paths)
+            else:
+                ev.setDropAction(Qt.DropAction.CopyAction)
+                ev.accept()
+                self.win.drop_into(paths, self.path, ev.modifiers())
 
     def sizeHint(self):  # noqa: N802
         return QSize(200, 30)
+
+
+class DiskStorageBar(QWidget):
+    """Compact disk storage status card shown at the bottom of the sidebar."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self._label = "Disk Storage"
+        self._total = 0
+        self._used = 0
+        self._free = 0
+        self.setFixedHeight(58)
+        self._timer = QTimer(self)
+        self._timer.setInterval(30_000)
+        self._timer.timeout.connect(self.refresh)
+        self._timer.start()
+        look.on_theme(self.update, self)
+        self.refresh()
+
+    def _target_path(self) -> tuple[str, str]:
+        cur = getattr(self.win, "current_folder", "") or str(Path.home())
+        if not os.path.exists(cur):
+            cur = str(Path.home())
+        if plat.WIN:   # the drive the folder is on: "Local Disk (C:)"
+            root = plat.norm(os.path.splitdrive(os.path.abspath(cur))[0] + "/")
+            return items.drive_title(root), root
+        for drive in items.drives():
+            if drive.path != "/" and items.is_inside(cur, drive.path):
+                return drive.title, drive.path
+        return "Disk Storage", cur
+
+    def refresh(self) -> None:
+        label, path = self._target_path()
+        try:
+            u = shutil.disk_usage(path)
+            self._label = label
+            self._total, self._used, self._free = u.total, u.used, u.free
+            pct = int(round(u.used * 100 / u.total)) if u.total else 0
+            self.setToolTip(f"{label}: {items.fmt_size(u.used)} used of {items.fmt_size(u.total)} ({pct}%) · {items.fmt_size(u.free)} free")
+        except OSError:
+            self._total = self._used = self._free = 0
+        self.update()
+
+    def paintEvent(self, _):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(12.5, 4.5, -12.5, -6.5)
+        radius = look.p.r(10)
+        p.setPen(QPen(look.p.border, 1))
+        p.setBrush(look.p.inset if not look.p.dark else look.p.surface_alt)
+        p.drawRoundedRect(box, radius, radius)
+
+        pad_x = 10.0
+        inner_w = box.width() - pad_x * 2
+        x0 = box.left() + pad_x
+        y0 = box.top() + 6.0
+
+        pct = (self._used / self._total) if self._total > 0 else 0.0
+        pct = max(0.0, min(1.0, pct))
+
+        # Top row: label on left, free space on right
+        p.setFont(look.ui(11, look.SEMI))
+        p.setPen(look.p.text)
+        free_txt = f"{items.fmt_size(self._free)} free" if self._total else "—"
+        free_w = p.fontMetrics().horizontalAdvance(free_txt) + 6
+        p.drawText(QRectF(x0, y0, max(20.0, inner_w - free_w), 15),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(self._label, Qt.TextElideMode.ElideRight, int(max(20.0, inner_w - free_w))))
+        p.setFont(look.ui(11, look.MEDIUM))
+        p.setPen(look.p.muted)
+        p.drawText(QRectF(x0, y0, inner_w, 15),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, free_txt)
+
+        # Progress bar
+        bar_y = y0 + 18.0
+        bar_h = 6.0
+        track = QRectF(x0, bar_y, inner_w, bar_h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(look.p.border if not look.p.dark else look.p.bg)
+        p.drawRoundedRect(track, bar_h / 2, bar_h / 2)
+        if pct > 0:
+            fill_w = max(bar_h, inner_w * pct)
+            if pct >= 0.92:
+                fill_col = QColor("#DC2626")
+            elif pct >= 0.80:
+                fill_col = QColor("#D97706")
+            else:
+                fill_col = look.p.accent
+            p.setBrush(fill_col)
+            p.drawRoundedRect(QRectF(x0, bar_y, min(inner_w, fill_w), bar_h), bar_h / 2, bar_h / 2)
+
+        # Bottom row: used / total (percent)
+        p.setFont(look.ui(10))
+        p.setPen(look.p.muted)
+        sub = (f"{items.fmt_size(self._used)} of {items.fmt_size(self._total)} used ({int(round(pct * 100))}%)"
+               if self._total else "Storage unavailable")
+        p.drawText(QRectF(x0, bar_y + 8.0, inner_w, 14),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(sub, Qt.TextElideMode.ElideRight, int(inner_w)))
+        p.end()
 
 
 class SidebarPanel(QFrame):
@@ -175,6 +293,8 @@ class SidebarPanel(QFrame):
         self.lay.setSpacing(2)
         self.scroll.setWidget(self.inner)
         outer.addWidget(self.scroll, 1)
+        self.storage = DiskStorageBar(win)
+        outer.addWidget(self.storage)
         outer.addWidget(look.hairline())
         foot = QVBoxLayout()
         foot.setContentsMargins(12, 10, 12, 12)
@@ -212,9 +332,14 @@ class SidebarPanel(QFrame):
         self.lay.addSpacing(14)
         self.lay.addLayout(look.h_box(look.SectionLabel("Locations"), margins=(8, 0, 0, 6)))
         for place in items.places():
-            row = SidebarRow(w, place.title, place.icon, place.path)
-            row.clicked.connect(lambda path=place.path: w.go(path))
-            row.menu.connect(lambda pos, path=place.path: w.place_menu(path, pos))
+            is_trash = place.icon == "trash"
+            row = SidebarRow(w, place.title, place.icon, place.path, is_trash=is_trash)
+            if is_trash:
+                row.clicked.connect(w.open_trash)
+                row.menu.connect(w.trash_menu)
+            else:
+                row.clicked.connect(lambda path=place.path: w.go(path))
+                row.menu.connect(lambda pos, path=place.path: w.place_menu(path, pos))
             self._add(row)
         drives = items.drives()
         if drives:
@@ -240,10 +365,12 @@ class SidebarPanel(QFrame):
             if sel != row.selected:
                 row.selected = sel
                 row.update()
+        self.storage.refresh()
 
     def repaint_rows(self) -> None:
         for row in self.rows:
             row.update()
+        self.storage.refresh()
 
     # dropping folders on the empty part adds them as favorites
     def dragEnterEvent(self, ev):  # noqa: N802

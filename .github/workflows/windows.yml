@@ -1,0 +1,59 @@
+name: Windows build and test
+
+# Builds Nour-Files-V<x>-Windows-x64-Full-Setup.exe on a clean Windows, installs it as a normal user, runs the app's
+# self-test there (RAR5 and RAR4, Recycle Bin, Open With from the registry…), takes a picture of the real window,
+# uninstalls, and puts the Setup + test results on the draft release "Windows test build" (tag windows-ci).
+# The Setup that passed is the one to share: download it from that draft release.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["Enhancement-*"]
+    paths: ["windows/**", "nobara/nourfiles/**", "nobara/run.py", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: NSIS (to make the Setup.exe)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+
+      - name: Build the Setup.exe
+        shell: pwsh
+        run: python windows/build-windows-full.py --out windows/dist --cache "$env:RUNNER_TEMP\nf-cache"
+
+      - name: Install, self-test, picture, uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem windows\dist\*-Windows-x64-Full-Setup.exe).FullName
+          windows/ci-windows-test.ps1 -Setup $setup -Out ci-out
+
+      - name: Put the Setup and the test results on the draft release
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "windows-ci"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --draft --title "Windows test build" --notes "Built and tested by the Windows workflow (not public). Commit ${{ github.sha }}."
+          } else {
+            gh release edit $tag --notes "Built and tested by the Windows workflow (not public). Commit ${{ github.sha }}, run ${{ github.run_id }}."
+          }
+          if (Test-Path ci-out) { Compress-Archive -Path ci-out\* -DestinationPath windows-test-results.zip -Force }
+          $files = @(Get-ChildItem windows\dist\* -File | ForEach-Object { $_.FullName })
+          if (Test-Path windows-test-results.zip) { $files += (Resolve-Path windows-test-results.zip).Path }
+          if ($files.Count -gt 0) { gh release upload $tag @files --clobber }

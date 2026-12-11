@@ -11,6 +11,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeDatabase
 
+from . import plat
+
 CATEGORIES = ["folder", "image", "pdf", "drawing", "document", "video", "audio", "archive", "app", "other"]
 CATEGORY_TITLES = {
     "folder": "Folders", "image": "Images", "pdf": "PDF", "drawing": "Drawings & 3D", "document": "Documents",
@@ -117,6 +119,7 @@ class Item:
 
 
 def make_item(path: str, entry: os.DirEntry | None = None) -> Item | None:
+    path = plat.norm(path)
     try:
         st = entry.stat() if entry is not None else os.stat(path)
     except OSError:
@@ -124,14 +127,14 @@ def make_item(path: str, entry: os.DirEntry | None = None) -> Item | None:
             st = os.lstat(path)  # broken link
         except OSError:
             return None
-    name = os.path.basename(path.rstrip("/")) or path
+    name = plat.name_of(path) or path
     is_dir = stat.S_ISDIR(st.st_mode)
     ext = "" if is_dir else ext_of(name)
     created = getattr(st, "st_birthtime", None)
     link = entry.is_symlink() if entry is not None else os.path.islink(path)
     return Item(path=path, name=name, is_dir=is_dir, size=None if is_dir else st.st_size, modified=st.st_mtime,
                 created=created, ext=ext, category=category_of(ext, is_dir, path), kind=friendly_kind(ext, is_dir, path),
-                hidden=name.startswith("."), link=link)
+                hidden=plat.hidden(name, st), link=link)
 
 
 def list_folder(folder: str, show_hidden: bool = False) -> list[Item]:
@@ -142,7 +145,7 @@ def list_folder(folder: str, show_hidden: bool = False) -> list[Item]:
                 if not show_hidden and entry.name.startswith("."):
                     continue
                 item = make_item(entry.path, entry)
-                if item is not None:
+                if item is not None and (show_hidden or not item.hidden):
                     out.append(item)
     except OSError:
         pass
@@ -269,7 +272,17 @@ def _user_dirs() -> dict[str, str]:
     return out
 
 
+def trash_dir() -> str:
+    """The desktop Trash files folder (FreeDesktop XDG Trash spec). Windows' Recycle Bin is not a folder: ""."""
+    if plat.WIN:
+        return ""
+    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return str(base / "Trash" / "files")
+
+
 def places() -> list[Place]:
+    if plat.WIN:
+        return _win_places()
     home = str(Path.home())
     dirs = _user_dirs()
     out = [Place("Home", home, "house")]
@@ -289,11 +302,14 @@ def places() -> list[Place]:
         path = dirs.get(key) or os.path.join(home, fallback)
         if os.path.isdir(path) and path != home:
             out.append(Place(title, path, icon))
+    out.append(Place("Trash", trash_dir(), "trash"))
     return out
 
 
 def drives() -> list[Place]:
     """Mounted drives: USB disks, other partitions (/run/media/<user>, /media, /mnt)."""
+    if plat.WIN:
+        return _win_drives()
     out: list[Place] = []
     seen = set()
     try:
@@ -317,9 +333,20 @@ def drives() -> list[Place]:
 
 
 def crumbs(path: str) -> list[tuple[str, str]]:
-    """Breadcrumb parts: (title, path). The home folder shows as 'Home'."""
+    """Breadcrumb parts: (title, path). The home folder shows as 'Home', Trash as 'Trash'."""
+    if plat.WIN:
+        return _win_crumbs(path)
+    tdir = trash_dir()
+    if tdir and (path == tdir or path.startswith(tdir + "/")):
+        parts: list[tuple[str, str]] = [("Trash", tdir)]
+        rest = path[len(tdir):].strip("/")
+        current = tdir
+        for piece in [x for x in rest.split("/") if x]:
+            current = f"{current}/{piece}"
+            parts.append((piece, current))
+        return parts
     home = str(Path.home())
-    parts: list[tuple[str, str]] = []
+    parts = []
     if path == home or path.startswith(home + "/"):
         parts.append(("Home", home))
         rest = path[len(home):].strip("/")
@@ -342,5 +369,132 @@ def same_device(a: str, b: str) -> bool:
 
 
 def is_inside(child: str, parent: str) -> bool:
-    child, parent = os.path.abspath(child), os.path.abspath(parent)
-    return child == parent or child.startswith(parent.rstrip("/") + "/")
+    return plat.inside(child, parent)
+
+
+# ---------------------------------------------------------------- Windows: places, drives, breadcrumbs
+
+def home() -> str:
+    return plat.norm(str(Path.home()))
+
+
+def _known_folder(guid: str) -> str:
+    """A Windows "known folder" (Desktop, Documents…) wherever the person or OneDrive moved it."""
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8)]
+    u = uuid.UUID(guid)
+    g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+    out = ctypes.c_wchar_p()
+    try:
+        shell32 = ctypes.windll.shell32
+        if shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) != 0:
+            return ""
+        value = out.value or ""
+        ctypes.windll.ole32.CoTaskMemFree(out)
+        return plat.norm(value)
+    except (OSError, AttributeError):
+        return ""
+
+
+_WIN_FOLDERS = {
+    "Desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
+    "Documents": "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
+    "Downloads": "374DE290-123F-4565-9164-39C4925E467B",
+    "Pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB",
+    "Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFC",
+    "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
+}
+
+
+def _win_places() -> list[Place]:
+    h = home()
+    out = [Place("Home", h, "house")]
+
+    def add(title: str, icon: str):
+        path = _known_folder(_WIN_FOLDERS[title]) or plat.norm(os.path.join(h, title))
+        if os.path.isdir(path) and not plat.same(path, h):
+            out.append(Place(title, path, icon))
+    for title, icon in (("Desktop", "monitor"), ("Documents", "file-text"), ("Downloads", "download")):
+        add(title, icon)
+    clouds: list[str] = []
+    for key in ("OneDriveCommercial", "OneDriveConsumer", "OneDrive"):
+        value = os.environ.get(key)
+        if value and os.path.isdir(value):
+            clouds.append(plat.norm(value))
+    clouds += [plat.norm(str(p)) for p in sorted(Path(h).glob("OneDrive*")) if p.is_dir()]
+    for extra in ("Dropbox", "Nextcloud"):
+        if os.path.isdir(os.path.join(h, extra)):
+            clouds.append(plat.norm(os.path.join(h, extra)))
+    seen: set[str] = set()
+    for cloud in clouds:
+        if cloud.casefold() in seen:
+            continue
+        seen.add(cloud.casefold())
+        name = os.path.basename(cloud)
+        title = name.replace("OneDrive - ", "OneDrive · ").replace("OneDrive-", "OneDrive · ")
+        out.append(Place(title, cloud, "cloud"))
+    for title, icon in (("Pictures", "images"), ("Videos", "film"), ("Music", "audio-waveform")):
+        add(title, icon)
+    out.append(Place("Recycle Bin", trash_dir(), "trash"))
+    return out
+
+
+def drive_title(root: str) -> str:
+    """'Local Disk (C:)', 'Backup (E:)', or for a network place 'server › share'."""
+    p = plat.norm(root)
+    if p.startswith("//"):
+        return p.strip("/").replace("/", " › ")
+    letter = p[:2].upper()
+    label = ""
+    try:
+        from PySide6.QtCore import QStorageInfo
+        label = QStorageInfo(p).displayName()
+    except Exception:
+        pass
+    if not label or plat.norm(label).rstrip("/").upper() == letter:
+        label = "Local Disk"
+    return f"{label} ({letter})"
+
+
+def _win_drives() -> list[Place]:
+    out: list[Place] = []
+    try:
+        roots = os.listdrives()
+    except (AttributeError, OSError):
+        import string
+        roots = [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+    for root in roots:
+        path = plat.norm(root)
+        if not os.path.isdir(path):      # an empty card reader or DVD drive
+            continue
+        out.append(Place(drive_title(path), path, "hard-drive"))
+    return out
+
+
+def _win_crumbs(path: str) -> list[tuple[str, str]]:
+    path = plat.norm(path)
+    h = home()
+    if plat.inside(path, h):
+        parts = [("Home", h)]
+        rest = path[len(h):]
+        current = h
+    elif path.startswith("//"):
+        bits = [b for b in path.split("/") if b]
+        top = "//" + "/".join(bits[:2])
+        parts = [(" › ".join(bits[:2]), top)]
+        rest = path[len(top):]
+        current = top
+    else:
+        top = path[:2] + "/"
+        parts = [(drive_title(top), top)]
+        rest = path[3:]
+        current = top
+    for piece in [x for x in rest.split("/") if x]:
+        current = current.rstrip("/") + "/" + piece
+        parts.append((piece, current))
+    return parts

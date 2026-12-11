@@ -7,3 +7,7 @@ ci-out/
 __pycache__/
 *.pyc
 *.part
+
+# Windows build output
+windows/dist/
+windows/.build/

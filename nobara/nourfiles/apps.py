@@ -1,4 +1,5 @@
-"""Open and Open With… on Linux: the installed apps (.desktop files), the default app per file type, launching."""
+"""Open and Open With… on Linux: the installed apps (.desktop files), the default app per file type, launching.
+On Windows the same functions come from winapps.py (see the end of this file)."""
 from __future__ import annotations
 
 import configparser
@@ -391,3 +392,21 @@ def _apply_wallpaper(target: str) -> str:
         _run_ok([exe, "set", "org.gnome.desktop.background", "picture-uri-dark", uri])
         return "GNOME"
     raise OSError("this desktop does not let apps change the wallpaper")
+
+
+# ---------------------------------------------------------------- Windows
+
+def windows_open_with(path: str) -> bool:
+    """Only on Windows: its own Open with box."""
+    return False
+
+
+def open_folder(folder: str) -> None:
+    open_default([folder])
+
+
+if sys.platform == "win32":   # the same names, done the Windows way (registry, File Explorer, Recycle Bin)
+    from .winapps import (_apply_wallpaper, _argv, all_apps, app_icon, apps_for, default_app,  # noqa: F401,F811
+                          empty_recycle_bin, every_app, launch, mime_of, open_default, open_folder, open_recycle_bin,
+                          recycle_bin_count, reveal, set_default, setup_icon_theme, wallpaper_folder,
+                          windows_open_with)

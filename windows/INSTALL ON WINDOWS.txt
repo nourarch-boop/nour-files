@@ -1,0 +1,40 @@
+NOUR FILES V1.0 FOR WINDOWS 10 / 11 (64-bit)
+Folders, favorites and big previews, in the Nour look. Made by Richmind.
+
+INSTALL
+1. Double-click  Nour-Files-V1.0-Windows-x64-Full-Setup.exe
+   (if you received the .zip, open it and take the .exe out first).
+2. If Windows shows "Windows protected your PC": click "More info", then "Run anyway".
+   It says this because the Setup is not signed by a big publisher; it is safe.
+3. Click Install. When it finishes, tick "Start Nour Files" and click Finish.
+
+You need no administrator rights and no internet: Python and every library Nour Files uses
+are inside the Setup. It installs for your Windows account only, into
+   %LOCALAPPDATA%\Programs\Nour Files
+and puts "Nour Files" on the Desktop and in the Start Menu.
+
+UPDATE
+Run a newer Setup the same way. It replaces the app; your favorites and settings are kept.
+(Close Nour Files first; the Setup asks you to if it is open.)
+
+UNINSTALL
+Settings > Apps > Installed apps > Nour Files V1.0 > Uninstall.
+Your favorites and settings stay in  %APPDATA%\Nour Files  - delete that folder to remove them too.
+
+FOR IT
+Quiet install:     Nour-Files-V1.0-Windows-x64-Full-Setup.exe /S
+Quiet uninstall:   "%LOCALAPPDATA%\Programs\Nour Files\Uninstall Nour Files.exe" /S
+
+CHECK THE FILE (optional)
+In PowerShell, in the folder with the file:
+   Get-FileHash .\Nour-Files-V1.0-Windows-x64-Full-Setup.exe -Algorithm SHA256
+The result must match the line for that file in SHA256SUMS-Windows.txt.
+
+GOOD TO KNOW ON WINDOWS
+- "Move to Recycle Bin" (Delete key) uses the Windows Recycle Bin; Undo in the status line puts items back.
+- Cut / Copy / Paste work together with File Explorer, both ways.
+- RAR, 7-Zip and Zip files unzip inside the app with Windows' own unpacker (Windows 10 and 11).
+- "Open With..." lists the apps Windows has for that kind of file. "Always open with" is kept by
+  Nour Files. To change the default in File Explorer too, use "More apps..." and tick "Always" there:
+  Windows lets only you change its default apps.
+- "Set as Desktop Wallpaper" uses Nour Files' own copy of the photo, so moving the original never blanks it.

@@ -1,15 +1,32 @@
-"""Pictures of files, made in the background: photos (QImageReader) and PDF first pages (PyMuPDF)."""
+"""Pictures of files, made in the background: photos (QImageReader), PDF first pages (PyMuPDF), video frames and audio cover art (ffmpeg)."""
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from collections import OrderedDict
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
-from .items import IMAGE_EXTS, ext_of
+from . import plat
+from .items import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, ext_of
 
 READABLE = None
+_FFMPEG: str | None | bool = False
+
+
+def _ffmpeg() -> str | None:
+    global _FFMPEG
+    if _FFMPEG is False:
+        _FFMPEG = shutil.which("ffmpeg")
+        if not _FFMPEG:
+            try:   # the Windows Setup brings its own ffmpeg (imageio-ffmpeg)
+                import imageio_ffmpeg
+                _FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                _FFMPEG = None
+    return _FFMPEG or None
 
 
 def qt_readable() -> set[str]:
@@ -25,14 +42,57 @@ def qt_readable() -> set[str]:
 
 def can_picture(path: str) -> bool:
     ext = ext_of(os.path.basename(path))
-    return ext == "pdf" or (ext in IMAGE_EXTS and ext in qt_readable())
+    if ext == "pdf" or (ext in IMAGE_EXTS and ext in qt_readable()):
+        return True
+    if ext in VIDEO_EXTS or ext in AUDIO_EXTS:
+        return _ffmpeg() is not None
+    return False
+
+
+def _ffmpeg_frame(path: str, longest: int, seek: str | None) -> QImage | None:
+    ff = _ffmpeg()
+    if not ff:
+        return None
+    cmd = [ff, "-nostdin", "-loglevel", "error"]
+    if seek is not None:
+        cmd += ["-ss", seek]
+    cmd += ["-i", path, "-an", "-sn", "-dn", "-frames:v", "1"]
+    if longest > 0:
+        cmd += ["-vf", f"scale='if(gt(iw,ih),min(iw,{longest}),-1)':'if(gt(iw,ih),-1,min(ih,{longest}))'"]
+    cmd += ["-f", "image2pipe", "-vcodec", "png", "pipe:1"]
+    try:
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8,
+                             **plat.quiet())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0 or not res.stdout:
+        return None
+    img = QImage.fromData(res.stdout, "PNG")
+    return None if img.isNull() else img
+
+
+def video_frame_image(path: str, longest: int) -> QImage | None:
+    """Extract a representative video frame using ffmpeg (fast keyframe seek, falls back to start)."""
+    img = _ffmpeg_frame(path, longest, seek="2")
+    if img is not None:
+        return img
+    return _ffmpeg_frame(path, longest, seek=None)
+
+
+def audio_cover_image(path: str, longest: int) -> QImage | None:
+    """Extract embedded album art from an audio file using ffmpeg, if present."""
+    return _ffmpeg_frame(path, longest, seek=None)
 
 
 def load_image(path: str, longest: int) -> QImage | None:
-    """A picture of the file, longest side about `longest` px (photo, or first page of a PDF)."""
+    """A picture of the file, longest side about `longest` px (photo, PDF page, video frame, or audio cover art)."""
     ext = ext_of(os.path.basename(path))
     if ext == "pdf":
         return pdf_page_image(path, 0, longest)
+    if ext in VIDEO_EXTS:
+        return video_frame_image(path, longest)
+    if ext in AUDIO_EXTS:
+        return audio_cover_image(path, longest)
     reader = QImageReader(path)
     reader.setAutoTransform(True)
     size = reader.size()
@@ -70,10 +130,12 @@ def recent_pictures(folder: str, limit: int = 4) -> list[str]:
             for e in it:
                 if e.name.startswith(".") or not e.is_file():
                     continue
+                if plat.WIN and plat.hidden(e.name, e.stat()):
+                    continue
                 ext = ext_of(e.name)
                 if ext in IMAGE_EXTS and ext in qt_readable():
                     try:
-                        found.append((e.stat().st_mtime, e.path))
+                        found.append((e.stat().st_mtime, plat.norm(e.path)))
                     except OSError:
                         pass
     except OSError:

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QImageReader, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import glyphs, look, ops
+from . import fileicons, glyphs, look, ops, plat
 from .delegates import _cover
 from .items import TEXT_EXTS, Item, fmt_date, fmt_size, plural
 from .thumbs import can_picture, pdf_page_image
@@ -161,7 +161,14 @@ class VideoBox(QWidget):
     def __init__(self):
         super().__init__()
         self.player = None
+        self.audio = None
         self.duration_cb = None
+        self.on_prev = None
+        self.on_next = None
+        self.autoplay_enabled = False
+        self._autoplay_once = False
+        self._muted = False
+        self._dur_ms = 0
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 8)
         lay.setSpacing(6)
@@ -178,33 +185,77 @@ class VideoBox(QWidget):
             self.player.durationChanged.connect(self._duration)
             self.player.positionChanged.connect(self._position)
             self.player.playbackStateChanged.connect(lambda _s: self._play_icon())
+            self.player.mediaStatusChanged.connect(self._media_status)
         except Exception:  # Qt Multimedia missing: show nothing here, the stage icon is used instead
             self.video = QLabel("")
             lay.addWidget(self.video, 1)
         row = QHBoxLayout()
-        row.setSpacing(8)
-        self.play = look.plain_button("chevron-right", "Play / pause", 16, 28)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self.prev_btn = look.plain_button("skip-back", "Previous audio / video", 15, 26)
+        self.prev_btn.clicked.connect(lambda: self.on_prev and self.on_prev(self.is_playing() or self.autoplay_enabled))
+        self.play = look.plain_button("play", "Play / pause", 16, 28)
         self.play.clicked.connect(self.toggle)
+        self.next_btn = look.plain_button("skip-forward", "Next audio / video", 15, 26)
+        self.next_btn.clicked.connect(lambda: self.on_next and self.on_next(self.is_playing() or self.autoplay_enabled))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 0)
         self.slider.sliderMoved.connect(lambda v: self.player and self.player.setPosition(v))
         self.time = QLabel("0:00")
         self.time.setFont(look.ui(11))
+        self.autoplay_btn = look.plain_button("repeat", "Auto-play: Off (click to auto-play next)", 15, 26)
+        self.autoplay_btn.setCheckable(True)
+        self.autoplay_btn.toggled.connect(self._set_autoplay)
+        self.mute_btn = look.plain_button("volume-2", "Mute", 15, 26)
+        self.mute_btn.setCheckable(True)
+        self.mute_btn.toggled.connect(self._set_muted)
+        row.addWidget(self.prev_btn)
         row.addWidget(self.play)
+        row.addWidget(self.next_btn)
+        row.addSpacing(4)
         row.addWidget(self.slider, 1)
+        row.addSpacing(4)
         row.addWidget(self.time)
+        row.addSpacing(4)
+        row.addWidget(self.autoplay_btn)
+        row.addWidget(self.mute_btn)
         lay.addLayout(row)
+        look.on_theme(self._restyle, self)
+        self._restyle()
 
     @property
     def ok(self) -> bool:
         return self.player is not None
 
+    def is_playing(self) -> bool:
+        if not self.player:
+            return False
+        from PySide6.QtMultimedia import QMediaPlayer
+        return self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+
+    def arm_autoplay(self) -> None:
+        self._autoplay_once = True
+
+    def set_nav(self, has_prev: bool, has_next: bool) -> None:
+        self.prev_btn.setEnabled(has_prev)
+        self.next_btn.setEnabled(has_next)
+
     def load(self, path: str) -> None:
         if not self.player:
             return
+        want_play = self.autoplay_enabled or self._autoplay_once
+        self._autoplay_once = False
+        self._dur_ms = 0
+        self.slider.setRange(0, 0)
+        self.time.setText("0:00")
         self.player.stop()
         self.player.setSource(QUrl.fromLocalFile(path))
-        self.player.pause()  # shows the first picture without playing
+        if self.audio is not None:
+            self.audio.setMuted(self._muted)
+        if want_play:
+            self.player.play()
+        else:
+            self.player.pause()  # shows the first picture without playing
 
     def stop(self) -> None:
         if self.player:
@@ -214,26 +265,61 @@ class VideoBox(QWidget):
     def toggle(self) -> None:
         if not self.player:
             return
-        from PySide6.QtMultimedia import QMediaPlayer
-        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+        if self.is_playing():
             self.player.pause()
         else:
             self.player.play()
 
+    def _set_autoplay(self, on: bool) -> None:
+        self.autoplay_enabled = bool(on)
+        self.autoplay_btn.setToolTip("Auto-play: On (plays next automatically)" if on else "Auto-play: Off (click to auto-play next)")
+        self._style_toggle(self.autoplay_btn, "repeat", on)
+
+    def _set_muted(self, muted: bool) -> None:
+        self._muted = bool(muted)
+        if self.audio is not None:
+            self.audio.setMuted(self._muted)
+        self.mute_btn.setToolTip("Unmute" if muted else "Mute")
+        self._style_toggle(self.mute_btn, "volume-x" if muted else "volume-2", muted)
+
+    def _style_toggle(self, btn: QPushButton, icon_name: str, active: bool) -> None:
+        look.themed_icon(btn, icon_name, 15, "accent" if active else "muted")
+        if active:
+            btn.setStyleSheet(f"QPushButton {{ background: {look.p.hex['accent_soft']}; border-radius: {look.p.r(7)}px; }}")
+        else:
+            btn.setStyleSheet("")
+
+    def _restyle(self) -> None:
+        self.time.setStyleSheet(f"color: {look.p.hex['muted']};")
+        self._play_icon()
+        self._style_toggle(self.autoplay_btn, "repeat", self.autoplay_enabled)
+        self._style_toggle(self.mute_btn, "volume-x" if self._muted else "volume-2", self._muted)
+
     def _play_icon(self) -> None:
+        playing = self.is_playing()
+        look.themed_icon(self.play, "pause" if playing else "play", 16, "text" if playing else "muted")
+        self.play.setToolTip("Pause" if playing else "Play")
+
+    def _media_status(self, status) -> None:
         from PySide6.QtMultimedia import QMediaPlayer
-        playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
-        look.themed_icon(self.play, "x" if playing else "chevron-right", 16, "muted")
+        if status == QMediaPlayer.MediaStatus.EndOfMedia and self.autoplay_enabled and self.on_next:
+            QTimer.singleShot(0, lambda: self.on_next(True))
 
     def _duration(self, ms: int) -> None:
-        self.slider.setRange(0, ms)
+        self._dur_ms = max(0, ms)
+        self.slider.setRange(0, self._dur_ms)
+        self._update_time(self.player.position() if self.player else 0)
         if self.duration_cb:
             self.duration_cb(ms)
 
     def _position(self, ms: int) -> None:
         if not self.slider.isSliderDown():
             self.slider.setValue(ms)
-        self.time.setText(f"{ms // 60000}:{(ms // 1000) % 60:02d}")
+        self._update_time(ms)
+
+    def _update_time(self, ms: int) -> None:
+        cur = fmt_duration(max(0, ms))
+        self.time.setText(f"{cur} / {fmt_duration(self._dur_ms)}" if self._dur_ms > 0 else cur)
 
 
 def fmt_duration(ms: int) -> str:
@@ -281,6 +367,8 @@ class PreviewPanel(QFrame):
         self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.video = VideoBox()
         self.video.duration_cb = self._duration
+        self.video.on_prev = lambda play: self.win.step_media(-1, play)
+        self.video.on_next = lambda play: self.win.step_media(1, play)
         self.stack.addWidget(self.stage)
         self.stack.addWidget(self.text)
         self.stack.addWidget(self.video)
@@ -382,7 +470,7 @@ class PreviewPanel(QFrame):
         kinds = sorted({i.kind for i in items})
         self._row("Kinds", ", ".join(kinds[:6]) + ("…" if len(kinds) > 6 else ""))
         where = {i.parent for i in items}
-        self._row("Where", next(iter(where)) if len(where) == 1 else plural(len(where), "folder"))
+        self._row("Where", plat.native(next(iter(where))) if len(where) == 1 else plural(len(where), "folder"))
         self._buttons(None)
 
     def _show_one(self, it: Item) -> None:
@@ -398,11 +486,13 @@ class PreviewPanel(QFrame):
             self.pdf_bar.show()
             self.pdf_bar.label.setText("Opening…")
             self._request_page()
-        elif can_picture(it.path):
-            self._load_picture(it)
         elif cat in ("video", "audio") and self.video.ok:
             self.stack.setCurrentWidget(self.video)
+            has_prev, has_next = self.win.media_nav(it.path)
+            self.video.set_nav(has_prev, has_next)
             self.video.load(it.path)
+        elif can_picture(it.path):
+            self._load_picture(it)
         elif it.ext in TEXT_EXTS and (it.size or 0) < 8_000_000:
             self.stack.setCurrentWidget(self.text)
             try:
@@ -419,7 +509,8 @@ class PreviewPanel(QFrame):
             except OSError as exc:
                 self.text.setPlainText(str(exc))
         else:
-            self.stage.painter_fn = lambda p, r, it=it: glyphs.for_item(p, r, it.category, it.ext)
+            self.stage.painter_fn = lambda p, r, it=it: (fileicons.paint(p, r, it)
+                                                         or glyphs.for_item(p, r, it.category, it.ext))
         self._details(it)
         self._buttons(it)
 
@@ -431,9 +522,16 @@ class PreviewPanel(QFrame):
             color = self.win.folder_color(it.path)
             self.stage.painter_fn = lambda p, r: glyphs.folder(p, r, color)
 
+    def _uses_stage_picture(self, it: Item | None) -> bool:
+        if it is None or it.is_dir or it.ext == "pdf":
+            return False
+        if it.category in ("video", "audio") and self.video.ok:
+            return False
+        return can_picture(it.path)
+
     def _load_picture(self, it: Item) -> None:
-        self.stage.zoomable = True   # photos magnify 4× under the mouse, so load more detail
-        need = max(self.stage.width(), self.stage.height(), 300) * 2 * Stage.ZOOM
+        self.stage.zoomable = it.category == "image"   # photos magnify 4× under the mouse, so load more detail
+        need = max(self.stage.width(), self.stage.height(), 300) * 2 * (Stage.ZOOM if self.stage.zoomable else 1)
         pm = self.win.thumbs.get(it.path, need)
         self.stage.pixmap = pm
 
@@ -449,7 +547,7 @@ class PreviewPanel(QFrame):
         elif cur.is_dir and path in (self.win.thumbs.mosaics.get(cur.path) or []):
             self._folder_art(cur, self.win.thumbs.mosaics.get(cur.path))
             self.stage.update()
-        elif path == cur.path and can_picture(cur.path) and cur.ext != "pdf":
+        elif path == cur.path and self._uses_stage_picture(cur):
             self._load_picture(cur)
             self.stage.update()
 
@@ -467,7 +565,7 @@ class PreviewPanel(QFrame):
         cur = self.current
         if cur is not None and cur.ext == "pdf":
             QTimer.singleShot(60, self._request_page)
-        elif cur is not None and can_picture(cur.path):
+        elif self._uses_stage_picture(cur):
             QTimer.singleShot(60, lambda: (self._load_picture(cur) if self.current is cur else None, self.stage.update()))
 
     # ------------------------------------------------------------ PDF pages
@@ -624,7 +722,7 @@ class PreviewPanel(QFrame):
         if it.created:
             self._row("Created", fmt_date(it.created, True))
         self._row("Modified", fmt_date(it.modified, True))
-        self._row("Where", it.parent)
+        self._row("Where", plat.native(it.parent))
 
     def _info_ready(self, path: str, rows: list) -> None:
         if self.current is None or self.current.path != path:
@@ -694,7 +792,7 @@ class PreviewPanel(QFrame):
                 add("Remove from Favorites", "star", lambda: w.remove_favorites(target))
             else:
                 add("Add to Favorites", "star", lambda: w.add_favorites(target))
-            add("Show in Folder", "folder-search", lambda: w.reveal(target), "Show it in Dolphin")
+            add("Show in Folder", "folder-search", lambda: w.reveal(target), f"Show it in {plat.FILE_MANAGER}")
         self.buttons_host.updateGeometry()
 
     def set_expanded(self, expanded: bool) -> None:
@@ -711,7 +809,7 @@ class PreviewPanel(QFrame):
         cur = self.current
         if cur is not None and cur.ext == "pdf":
             self._request_page()
-        elif cur is not None and can_picture(cur.path):
+        elif self._uses_stage_picture(cur):
             self._load_picture(cur)
             self.stage.update()
 

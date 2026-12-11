@@ -17,7 +17,14 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QEventLoop, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
+from . import plat
+
 RESULTS: list[tuple[bool, str]] = []
+
+
+def S(path) -> str:
+    """A test path the way Nour Files writes paths (forward slashes on Windows)."""
+    return plat.norm(str(path))
 
 
 def wait(ms: int) -> None:
@@ -105,6 +112,8 @@ def run(app, out: Path) -> int:
     os.environ["XDG_CONFIG_HOME"] = str(out / "xdg-config")
     os.environ["XDG_CACHE_HOME"] = str(out / "xdg-cache")
     os.environ["XDG_DATA_DIRS"] = str(out / "xdg-sys")
+    os.environ["NOUR_FILES_HOME"] = str(out / "home")                       # settings and caches (Windows)
+    os.environ["NOUR_FILES_FAKE_WALLPAPER"] = str(out / "wallpaper-set.txt")  # Windows: the desktop is not changed
     for d in ("xdg-data/applications", "xdg-config", "xdg-cache", "xdg-sys/applications"):
         (out / d).mkdir(parents=True, exist_ok=True)
     (out / "xdg-data/applications/nourtest-editor.desktop").write_text(
@@ -149,6 +158,87 @@ def _report(out: Path) -> None:
     print(lines[0], flush=True)
 
 
+def _windows_apps(win, F, shot, dialogs) -> None:
+    """Open With on Windows: a test app registered for this Windows account only (.nourtest), removed afterwards."""
+    import winreg
+    from . import apps
+    classes = r"Software\Classes"
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "notepad.exe")
+    made = [classes + r"\NourTest.Viewer\shell\open\command", classes + r"\NourTest.Viewer\shell\open",
+            classes + r"\NourTest.Viewer\shell", classes + r"\NourTest.Viewer",
+            classes + r"\.nourtest\OpenWithProgids", classes + r"\.nourtest"]
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, classes + r"\NourTest.Viewer") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "Nour Test document")
+            winreg.SetValueEx(k, "FriendlyAppName", 0, winreg.REG_SZ, "Nour Test Viewer")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, made[0]) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{exe}" "%1"')
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, classes + r"\.nourtest") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "NourTest.Viewer")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, made[4]) as k:
+            winreg.SetValueEx(k, "NourTest.Viewer", 0, winreg.REG_SZ, "")
+        sample = f"{F}/sample.nourtest"
+        Path(sample).write_text("test", encoding="utf-8")
+        apps.all_apps(refresh=True)
+        found = [a.id for a in apps.apps_for(sample)]
+        check("NourTest.Viewer" in found, f"Open With lists the apps Windows has for the file type ({found})")
+        default = apps.default_app(sample)
+        check(default is not None and default.id == "NourTest.Viewer" and bool(default.name),
+              f"…with Windows' default first, named as File Explorer names it ({default.name if default else None})")
+        check(default is not None and os.path.normcase(default.path) == os.path.normcase(exe),
+              "…and its program found (for its icon)")
+        txt = f"{F}/notes.txt"
+        txt_apps = apps.apps_for(txt)
+        check(len(txt_apps) >= 1, "Text files open with: " + ", ".join(a.name for a in txt_apps[:6]))
+        check(apps.all_apps().get("NourTest.Viewer") is not None, "A remembered app is found again by its id")
+        d = dialogs.OpenWithDialog(win, txt)
+        d.show()
+        shot("07 open with.png", d)
+        d.close()
+        check(apps.set_default(default, sample) is False, "“Always” is kept by Nour Files (Windows guards its defaults)")
+        os.remove(sample)
+    finally:
+        for sub in made:
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+            except OSError:
+                pass
+
+
+def _windows_icons(win, F, shot) -> None:
+    """Every file shows its own picture: a program its logo, a kind Windows knows the icon File Explorer shows,
+    a kind nobody knows Nour's page with its name (not Windows' blank page)."""
+    from PySide6.QtGui import QGuiApplication
+    from . import fileicons
+    from .items import make_item
+    if QGuiApplication.platformName() == "offscreen":
+        check(True, "File icon test skipped (offscreen: Windows hands out its icons only to a real window)")
+        return
+    program = make_item(S(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")))
+    known, unknown = f"{F}/tools.bat", f"{F}/settings backup.nourdata"
+    Path(known).write_text("rem test\n", encoding="utf-8")
+    Path(unknown).write_text("{}", encoding="utf-8")
+    try:
+        exe_icon = fileicons.get(program, 48) if program else None
+        bat_icon = fileicons.get(make_item(known), 48)
+        check(exe_icon is not None and not exe_icon.isNull(), "A program (.exe) shows its own logo")
+        check(bat_icon is not None, "A kind Windows knows (.bat) shows Windows' icon for it")
+        check(exe_icon is not None and bat_icon is not None and exe_icon.toImage() != bat_icon.toImage(),
+              "…and the program's logo is not that kind's icon")
+        check(fileicons.get(make_item(unknown), 48) is None,
+              "A kind no app is set for gets Nour's page with its name on it, not Windows' blank page")
+        big = fileicons.get(program, 256) if program else None
+        check(big is not None and big.width() >= 32, f"Big tiles get a big icon ({big.width() if big else 0} px)")
+        view = win.settings["view"]
+        win.go(F)
+        win.set_view("list")
+        shot("07b file icons, list.png")
+        win.set_view(view)
+    finally:
+        for f in (known, unknown):
+            os.remove(f)
+
+
 def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     from . import apps, dialogs, ops
     from .__main__ import parse
@@ -156,7 +246,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     from .window import MainWindow
 
     info = make_files(files)
-    F = str(files)
+    F = S(files)
     opts = parse(["--data-dir", str(data), "--open", F, "--private-clipboard", "--no-welcome", "--size", "1400x880",
                   "--view", "icons"])
     win = MainWindow(Store(data), opts)
@@ -226,6 +316,28 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.go_up()
     check(win.current_folder == F, "Up goes to the enclosing folder")
 
+    # --- the full path of the folder, for a moment
+    from .topbar import Crumb
+    crumbs = win.crumbs
+    last = [crumbs.lay.itemAt(i).widget() for i in range(crumbs.lay.count())
+            if isinstance(crumbs.lay.itemAt(i).widget(), Crumb)][-1]
+    QTest.mouseClick(last, Qt.MouseButton.LeftButton)
+    check(crumbs.full_path_shown() and crumbs.field.isVisible() and not crumbs.crumb_host.isVisible()
+          and crumbs.field.text() == plat.native(F) and crumbs.field.selectedText() == plat.native(F),
+          "A click on the folder in the top row shows its full path, selected for Ctrl+C")
+    check(win.current_folder == F, "…and stays in the folder")
+    shot("02b full path.png")
+    QTest.keyClick(crumbs.field, Qt.Key.Key_Escape)
+    check(not crumbs.field.isVisible() and crumbs.crumb_host.isVisible(), "Esc puts the folder names back")
+    QTest.mouseClick(win.folder_title, Qt.MouseButton.LeftButton)
+    check(crumbs.full_path_shown(), "A click on the big folder name shows the full path too")
+    check(wait_until(lambda: not crumbs.field.isVisible(), crumbs.SHOW_MS + 3000), "…and it goes away by itself")
+    win.go(f"{F}/BACK UP")
+    QTest.mouseClick([crumbs.lay.itemAt(i).widget() for i in range(crumbs.lay.count())
+                      if isinstance(crumbs.lay.itemAt(i).widget(), Crumb)][-1], Qt.MouseButton.LeftButton)
+    win.go_up()
+    check(not crumbs.full_path_shown() and crumbs.crumb_host.isVisible(), "Going to another folder puts the names back")
+
     # --- video and sound (Qt Multimedia with its own FFmpeg)
     try:
         from PySide6.QtMultimedia import QMediaPlayer
@@ -233,6 +345,20 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     except Exception:
         player_ok = False
     check(player_ok, "The video player is available (Qt Multimedia)")
+    from . import thumbs as thumbs_mod
+    ff = thumbs_mod._ffmpeg()
+    if ff:   # a short test video made by the same ffmpeg; its thumbnail must come out as a picture
+        import subprocess
+        clip = files / "Walkthrough.mp4"
+        subprocess.run([ff, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "testsrc=duration=3:size=320x240:rate=10", "-pix_fmt", "yuv420p", "-y", str(clip)],
+                       capture_output=True, timeout=60, **plat.quiet())
+        img = thumbs_mod.load_image(S(clip), 192) if clip.exists() else None
+        check(img is not None and not img.isNull() and max(img.width(), img.height()) == 192,
+              "Video thumbnails come from a frame of the video (ffmpeg)")
+        clip.unlink(missing_ok=True)
+    else:
+        check(True, "Video thumbnail test skipped (no ffmpeg here)")
 
     # --- PDF page by page
     pdf = f"{F}/Technical Progress Report.pdf"
@@ -318,12 +444,24 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.drop_into([f"{F}/Project A"], f"{F}/Project A", None)
     check("inside itself" in win.status_label.text(), "A folder can't be dropped into itself")
 
-    # --- trash (Linux; on a Mac the real Trash would be used, so it is skipped there)
-    if sys.platform.startswith("linux"):
+    # --- trash (Linux; Windows' Recycle Bin; on a Mac the real Trash would be used, so it is skipped there)
+    if plat.WIN:
         victim = files / "old draft.txt"
         victim.write_text("x")
         win.load_folder()
-        win.canvas.select([str(victim)])
+        win.canvas.select([S(victim)])
+        win.trash_selection()
+        check(wait_until(lambda: idle() and not victim.exists(), 10000), "Move to Recycle Bin takes the file away")
+        pairs = (win.undo or {}).get("pairs") or []
+        where = pairs[0][1] if pairs else ""
+        check("$RECYCLE.BIN" in where.upper(), f"…into the Windows Recycle Bin ({where or 'no place reported'})")
+        win.undo_last()
+        check(wait_until(lambda: idle() and victim.exists(), 10000), "Undo puts it back from the Recycle Bin")
+    elif sys.platform.startswith("linux"):
+        victim = files / "old draft.txt"
+        victim.write_text("x")
+        win.load_folder()
+        win.canvas.select([S(victim)])
         win.trash_selection()
         trash = Path(os.environ["XDG_DATA_HOME"]) / "Trash" / "files" / "old draft.txt"
         check(wait_until(lambda: idle() and trash.exists() and not victim.exists(), 10000), "Move to Trash uses the desktop Trash")
@@ -333,22 +471,28 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
         check(True, "Trash test skipped on this Mac (runs on Linux)")
 
     # --- Open With: apps from .desktop files, Always → mimeapps.list
-    apps.all_apps(refresh=True)
+    if plat.WIN:
+        _windows_apps(win, F, shot, dialogs)
+        _windows_icons(win, F, shot)
+    else:
+        apps.all_apps(refresh=True)
+        txt = f"{F}/notes.txt"
+        found = [a.id for a in apps.apps_for(txt)]
+        check("nourtest-editor.desktop" in found and "nourtest-viewer.desktop" in found,
+              f"Open With lists the apps that open text files ({len(found)} found)")
+        d = dialogs.OpenWithDialog(win, txt)
+        d.show()
+        shot("07 open with.png", d)
+        d.close()
+        editor = apps.all_apps()["nourtest-editor.desktop"]
+        apps.set_default(editor, txt)
+        default = apps.default_app(txt)
+        check(default is not None and default.id == "nourtest-editor.desktop",
+              "“Always open .txt with…” sets the default for the whole desktop (mimeapps.list)")
+        argv = apps._argv(editor, [txt])
+        check(argv == [["true", txt]], "The app's command line gets the file")
+
     txt = f"{F}/notes.txt"
-    found = [a.id for a in apps.apps_for(txt)]
-    check("nourtest-editor.desktop" in found and "nourtest-viewer.desktop" in found,
-          f"Open With lists the apps that open text files ({len(found)} found)")
-    d = dialogs.OpenWithDialog(win, txt)
-    d.show()
-    shot("07 open with.png", d)
-    d.close()
-    editor = apps.all_apps()["nourtest-editor.desktop"]
-    apps.set_default(editor, txt)
-    default = apps.default_app(txt)
-    check(default is not None and default.id == "nourtest-editor.desktop",
-          "“Always open .txt with…” sets the default for the whole desktop (mimeapps.list)")
-    argv = apps._argv(editor, [txt])
-    check(argv == [["true", txt]], "The app's command line gets the file")
 
     # --- Set as Desktop Wallpaper (right-click on a photo, on the preview, on a favorite)
     photo = f"{F}/R40 render.jpg"
@@ -368,9 +512,10 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
         menu.grab().save(str(shots / name))
     win.set_wallpaper(photo)
     record = out / "wallpaper-set.txt"
-    check(wait_until(lambda: idle() and record.exists(), 10000), "Set as Desktop Wallpaper hands the picture to KDE")
+    check(wait_until(lambda: idle() and record.exists(), 10000),
+          "Set as Desktop Wallpaper hands the picture to " + ("Windows" if plat.WIN else "KDE"))
     given = Path(record.read_text(encoding="utf-8")) if record.exists() else Path("/missing")
-    check(given.parent == apps.wallpaper_folder() and given.read_bytes() == Path(photo).read_bytes(),
+    check(given.parent == apps.wallpaper_folder() and given.exists() and given.read_bytes() == Path(photo).read_bytes(),
           "…as Nour Files' own copy, so moving the original later can't blank the desktop")
     check("is now your desktop wallpaper" in win.status_label.text(), "…and says so in the status line")
     win.set_wallpaper(f"{F}/Site photo.png")
@@ -383,7 +528,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     for i in range(1, 11):
         make_photo(sdir / f"IMG_20{i:02d}.jpg", 120, 80, i * 30, str(i))
     (sdir / "IMG_2011.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
-    win.go(str(sdir))
+    win.go(S(sdir))
     keys = [e.key for e in win.canvas.flat]
     check(f"Rename {len(keys)} Items in a Series…" in titles(win.build_item_menu(keys, keys[0])),
           "Right-click on several files offers “Rename 11 Items in a Series…”")
@@ -412,10 +557,10 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     (sdir / "IMG_2002.jpg").rename(sdir / "Lobby 2.jpg")
     first_bytes = (sdir / "Lobby 1.jpg").read_bytes()
     win.load_folder()
-    win.rename_series([str(sdir / "Lobby 1.jpg"), str(sdir / "Lobby 2.jpg")], "Lobby", 2, False)
+    win.rename_series([S(sdir / "Lobby 1.jpg"), S(sdir / "Lobby 2.jpg")], "Lobby", 2, False)
     check((sdir / "Lobby 2.jpg").read_bytes() == first_bytes and (sdir / "Lobby 3.jpg").exists()
           and not (sdir / "Lobby 1.jpg").exists(), "Shifting numbers (1→2, 2→3) never overwrites a file")
-    plan = ops.series_plan([str(sdir / "IMG_2003.jpg")] + [str(sdir / "IMG_2004.jpg")], "Lobby", 2, False)
+    plan = ops.series_plan([S(sdir / "IMG_2003.jpg")] + [S(sdir / "IMG_2004.jpg")], "Lobby", 2, False)
     check(ops.series_clash(plan) == "Lobby 2.jpg", "A name used by another file is caught before anything changes")
     win.go(F)
 
@@ -458,18 +603,18 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     (tdir / "Technical Progress Report.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
     (tdir / "Floor plan.pdf").write_bytes((files / "Technical Progress Report.pdf").read_bytes())
     (tdir / "Lower ground.dwg").write_bytes(b"AC1032")
-    win.go(str(tdir))
+    win.go(S(tdir))
     win.set_view("icons")
     win.canvas.setFocus()
     win.canvas.select([])
     QTest.keyClicks(win.canvas, "lo")
-    want = [str(tdir / n) for n in ("Lobby 1.jpg", "Lower ground.dwg", "Hall lobby.jpg", "Floor plan.pdf",
+    want = [S(tdir / n) for n in ("Lobby 1.jpg", "Lower ground.dwg", "Hall lobby.jpg", "Floor plan.pdf",
                                     "Technical Progress Report.pdf")]
     check(win.canvas.selected_keys() == [want[0]], "Typing “lo” on the list selects “Lobby 1.jpg” (name starts with it)")
     check(win.typefind.matches == want,
           "…then Lower ground, Hall lobby (a word starts with it), Floor plan (contains it), "
           "Technical Progress Report (l…o in order)")
-    check(str(tdir / "Deep folder" / "Lobby deep.jpg") not in win.typefind.matches, "…only this folder, not its subfolders")
+    check(S(tdir / "Deep folder" / "Lobby deep.jpg") not in win.typefind.matches, "…only this folder, not its subfolders")
     box = win.typefind.box
     check(box.isVisible() and box.text.text() == "lo" and box.count.text() == "1 of 5", "The small search box shows “lo  1 of 5”")
     wait(400)
@@ -479,7 +624,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     check(win.canvas.selected_keys() == [want[2]] and box.count.text() == "3 of 5", "↓ ↓ goes to the 3rd match (Hall lobby)")
     shot("21 type to find, next match.png")
     QTest.keyClick(win.canvas, Qt.Key.Key_Backspace)
-    check(win.typefind.text == "l" and win.current_folder == str(tdir), "Backspace removes a letter (and does not go back)")
+    check(win.typefind.text == "l" and win.current_folder == S(tdir), "Backspace removes a letter (and does not go back)")
     QTest.keyClick(win.canvas, Qt.Key.Key_Escape)
     check(not box.isVisible() and not win.typefind.active, "Esc closes the box")
     win.canvas.select([want[0]])
@@ -492,20 +637,20 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.typefind.close()
     QTest.keyClicks(win.canvas, "dee")
     QTest.keyClick(win.canvas, Qt.Key.Key_Return)
-    check(win.current_folder == str(tdir / "Deep folder") and not win.typefind.active, "Return opens the found folder")
+    check(win.current_folder == S(tdir / "Deep folder") and not win.typefind.active, "Return opens the found folder")
     win.go(F)
 
     # --- the floating dock: every action on one row + the size slider
-    win.go(str(tdir))
+    win.go(S(tdir))
     win.set_view("icons")
-    win.canvas.select([str(tdir / "Lobby 1.jpg")])
+    win.canvas.select([S(tdir / "Lobby 1.jpg")])
     wait(300)
     dock = win.dock
     page = win.browse_page
     check(dock.isVisible() and dock.height() <= 60 and dock.width() <= page.width() - 20,
           f"The actions sit on one floating row inside the page ({dock.width()} × {dock.height()} px, style “{dock.style_name}”)")
     names = [it.title for it in dock.items]
-    check(names[0] == "Open" and "Move to Trash" in names and "Rename…" in names, "…with Open … Rename … Move to Trash")
+    check(names[0] == "Open" and f"Move to {plat.TRASH}" in names and "Rename…" in names, "…with Open … Rename … Move to Trash")
     check(dock.geometry().bottom() >= page.height() - 20 and dock.y() > page.height() // 2, "…floating at the bottom of the list")
     shot("22 floating dock.png")
     full_w = win.width()
@@ -617,7 +762,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     def settled():
         return G.visible() and not G.state.searching
 
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.set_scope("folder")
     win.search_field.setText("plan")
     ok = wait_until(settled, 8000)
@@ -633,7 +778,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     shot("22 sub folder guide.png")
     click_step(sheets_row, 0)
     ok = wait_until(lambda: G.state is not None and G.state.folder.endswith("Drawings") and not G.state.searching, 5000)
-    check(ok and win.current_folder == str(gdir / "Drawings") and card.isVisible() and rows_now() == [("Rev B/Sheets", 3)],
+    check(ok and win.current_folder == S(gdir / "Drawings") and card.isVisible() and rows_now() == [("Rev B/Sheets", 3)],
           "Clicking “Drawings” in the path goes one step; the card stays and now shows Drawings › Rev B › Sheets — "
           + G.describe())
     check(not win.search_active(), "…going into the folder clears the search box (the card keeps the words)")
@@ -644,24 +789,24 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     QTest.mouseClick(card._row_widgets[0], Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(60, 14))
     ok = wait_until(lambda: G.state is not None and G.state.arrived, 5000)
     sheets = gdir / "Drawings" / "Rev B" / "Sheets"
-    want = sorted(str(sheets / n) for n in ("Ground Plan.pdf", "Roof Plan.pdf", "First Floor Plan.pdf"))
-    check(ok and win.current_folder == str(sheets) and sorted(win.canvas.selected_keys()) == want
+    want = sorted(S(sheets / n) for n in ("Ground Plan.pdf", "Roof Plan.pdf", "First Floor Plan.pdf"))
+    check(ok and win.current_folder == S(sheets) and sorted(win.canvas.selected_keys()) == want
           and card.eyebrow.text() == "FOUND" and "3 items selected" in card.sub.text(),
           "Reaching Sheets: the 3 plans are selected and the card says “Found · here, in Sheets”")
     shot("24 sub folder guide, found here.png")
     check(wait_until(lambda: G.state is None and not card.isVisible(), 4000), "…and the card closes by itself")
     # straight there, 3 levels down, and step by step through 2026 › Oystra › Renders
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.search_field.setText("pool")
     wait_until(settled, 8000)
     check(rows_now() == [("2026/Oystra/Renders", 1)], "“pool”: one row, Projects › 2026 › Oystra › Renders")
     QTest.mouseClick(card._row_widgets[0], Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(60, 14))
     renders = gdir / "2026" / "Oystra" / "Renders"
-    check(wait_until(lambda: G.state is not None and G.state.arrived, 5000) and win.current_folder == str(renders)
-          and win.canvas.selected_keys() == [str(renders / "Pool render.jpg")],
+    check(wait_until(lambda: G.state is not None and G.state.arrived, 5000) and win.current_folder == S(renders)
+          and win.canvas.selected_keys() == [S(renders / "Pool render.jpg")],
           "Clicking the row goes straight there and selects “Pool render.jpg”")
     G.close()
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.search_field.clear()
     win.search_field.setText("pool")
     wait_until(settled, 8000)
@@ -673,11 +818,11 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     second = rows_now()
     click_step(card._row_widgets[0], 0)
     ok = wait_until(lambda: G.state is not None and G.state.arrived, 5000)
-    check(first == [("Oystra/Renders", 1)] and second == [("Renders", 1)] and ok and win.current_folder == str(renders),
+    check(first == [("Oystra/Renders", 1)] and second == [("Renders", 1)] and ok and win.current_folder == S(renders),
           "Step by step: 2026 (card: Oystra › Renders), Oystra (card: Renders), Renders (found)")
     G.close()
     # Esc closes the card first and keeps the search; leaving the start folder closes it
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.search_field.clear()
     win.search_field.setText("plan")
     wait_until(settled, 8000)
@@ -698,26 +843,26 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     G.step(G.state.rows[-1], 0)     # Drawings
     wait_until(lambda: G.state is not None and not G.state.searching, 5000)
     win.go_up()
-    check(wait_until(lambda: settled() and G.state.folder == str(gdir), 5000) and len(G.state.rows) == 6,
+    check(wait_until(lambda: settled() and G.state.folder == S(gdir), 5000) and len(G.state.rows) == 6,
           "Going back up to Projects: the card shows all six folders again")
     win.go_up()
     check(not G.visible(), "Going above the folder the search started in closes the card")
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.search_field.setText("plan")
     wait_until(settled, 8000)
-    win.go(str(gdir / "Empty Folder"))
+    win.go(S(gdir / "Empty Folder"))
     ok = wait_until(lambda: G.state is not None and G.state.nothing, 5000)
     check(ok and card.back_btn.isVisible() and card.eyebrow.text() == "NOT THIS WAY",
           "Opening a folder with no matches says “this way has no matches” with a Back button")
     shot("25 sub folder guide, not this way.png")
     QTest.mouseClick(card.back_btn, Qt.MouseButton.LeftButton)
-    check(wait_until(lambda: G.visible() and G.state.folder == str(gdir) and len(G.state.rows) == 6, 5000),
+    check(wait_until(lambda: G.visible() and G.state.folder == S(gdir) and len(G.state.rows) == 6, 5000),
           "Back returns to Projects with the suggestions")
-    win.new_tab(str(gdir))
+    win.new_tab(S(gdir))
     check(not G.visible(), "Opening another tab closes the card")
     win.close_tab(win.tab_index)
     # a search found right in this folder needs no guide
-    win.go(str(gdir))
+    win.go(S(gdir))
     win.search_field.setText("notes")
     wait(900)
     check(not G.visible(), "A match right in this folder: no card")
@@ -730,7 +875,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     d.mkdir(parents=True)
     (d / "deep plan.pdf").write_bytes(b"x")
     (deep / "L1" / "L2" / "L3" / "near plan.pdf").write_bytes(b"x")
-    win.go(str(deep))
+    win.go(S(deep))
     win.search_field.setText("plan")
     ok = wait_until(settled, 8000)
     check(ok and G.state.limit == "depth" and rows_now() == [("L1/L2/L3", 1)] and "levels down" in card.footer.text(),
@@ -744,7 +889,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     old_max, old_secs = guide_mod.MAX_FOLDERS, guide_mod.MAX_SECONDS
     try:
         guide_mod.MAX_FOLDERS = 100
-        win.go(str(wide))
+        win.go(S(wide))
         win.search_field.setText("plan")
         ok = wait_until(settled, 8000)
         check(ok and G.state.limit == "size" and "looked through" in card.footer.text().lower(),
@@ -754,7 +899,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
         tw = guide_mod.GuideWalker()
         res: list = []
         tw.update.connect(lambda serial, r: res.append(r))
-        tw.start(str(wide), "unit")
+        tw.start(S(wide), "unit")
         wait_until(lambda: any(r["done"] for r in res), 8000)
         check(any(r["done"] and r["limit"] == "time" for r in res), "…and after a set time")
     finally:
@@ -771,8 +916,8 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     walker = guide_mod.GuideWalker()
     got: list = []
     walker.update.connect(lambda serial, r: got.append(serial))
-    first = walker.start(str(wide), "unit")
-    second = walker.start(str(wide), "area")
+    first = walker.start(S(wide), "unit")
+    second = walker.start(S(wide), "area")
     wait_until(lambda: second in got, 8000)
     wait(300)
     check(second in got and first not in got, "Typing again cancels the search that was still running")

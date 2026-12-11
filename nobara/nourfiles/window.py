@@ -5,16 +5,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QMimeData, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QMimeData, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import APP_NAME, VERSION, apps, dialogs, look, ops
+from . import APP_NAME, VERSION, apps, dialogs, look, ops, plat
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
 from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, fmt_size, list_folder, make_item, plural,
-                    sort_items)
+                    sort_items, trash_dir)
 from .preview import PreviewPanel
 from .search import Searcher, computer_roots
 from .sidebar import SidebarPanel
@@ -25,7 +25,12 @@ from .guide import Guide
 from .typefind import TypeFind
 from .dock import DockItem, FloatingDock
 
-HOME = str(Path.home())
+HOME = plat.norm(str(Path.home()))
+
+
+def path_key(path: str) -> str:
+    """One spelling per folder for favorites and colours: no slash at the end, except the top of a drive."""
+    return plat.norm(path.rstrip("/") or "/")
 SORTS = [("name", "Name"), ("kind", "Kind"), ("modified", "Date modified"), ("created", "Date created"), ("size", "Size")]
 GROUPS = [("none", "None"), ("kind", "Kind"), ("date", "Date")]
 FAV_SORTS = [("mine", "My order"), ("name", "Name"), ("added", "Date added"), ("modified", "Last modified")]
@@ -40,6 +45,16 @@ class Tab:
         self.forward: list[str] = []
         self.selection: list[str] = []
         self.scroll = 0
+
+
+class FolderTitle(QLabel):
+    """The folder's big name: a click shows its full path in the top row for a moment."""
+    clicked = Signal()
+
+    def mousePressEvent(self, ev):  # noqa: N802
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(ev)
 
 
 class TopRow(QWidget):
@@ -324,8 +339,9 @@ class MainWindow(QMainWindow):
         self.search_eyebrow = look.SectionLabel("")
         head.addWidget(self.search_eyebrow)
         row = QHBoxLayout()
-        self.folder_title = QLabel("")
+        self.folder_title = FolderTitle("")
         self.folder_title.setFont(look.serif(24))
+        self.folder_title.clicked.connect(lambda: None if self.search_active() else self.crumbs.show_full_path())
         self.folder_path = look.MutedLabel("", 12)
         self.folder_path.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.folder_path.setMinimumWidth(40)
@@ -426,12 +442,12 @@ class MainWindow(QMainWindow):
             "compress": A("Compress into a Zip", lambda: self.compress(self.selection_paths())),
             "color": A("Folder Color…", lambda: self.choose_color(self.selection_paths() or [self.current_folder])),
             "rename": A("Rename…", self.rename, "F2"),
-            "trash": A("Move to Trash", self.trash_selection, "Delete"),
+            "trash": A(f"Move to {plat.TRASH}", self.trash_selection, "Delete"),
             "reveal": A("Show in Folder", lambda: self.reveal(self.selection_paths() or [self.current_folder]), "Ctrl+Alt+R"),
             "favorite": A("Add to Favorites", self._card_clicked, "Ctrl+D"),
             "close_tab": A("Close Tab", lambda: self.close_tab(self.tab_index), "Ctrl+W"),
             "quit": A("Quit", self.close, "Ctrl+Q"),
-            "undo": A("Undo Move or Trash", self.undo_last, "Ctrl+Z"),
+            "undo": A("Undo Move or Delete" if plat.WIN else "Undo Move or Trash", self.undo_last, "Ctrl+Z"),
             "cut": A("Cut", self.cut_selection, "Ctrl+X"),
             "copy": A("Copy", self.copy_selection, "Ctrl+C"),
             "paste": A("Paste", lambda: self.paste(), "Ctrl+V"),
@@ -563,7 +579,7 @@ class MainWindow(QMainWindow):
         return out
 
     def folder_color(self, path: str) -> QColor | None:
-        hx = self.colors.get(path.rstrip("/") or "/")
+        hx = self.colors.get(path_key(path))
         return QColor(hx) if hx else None
 
     def is_favorite(self, path: str) -> bool:
@@ -673,7 +689,7 @@ class MainWindow(QMainWindow):
             self.settings["preview_width"] = sizes[2]
 
     def toggle_fill(self) -> None:
-        """Fill the screen around the panel (KDE's maximise), and back."""
+        """Fill the screen around the panel (maximise on KDE and Windows), and back."""
         if self.isFullScreen():
             self.showNormal()
         elif self.isMaximized():
@@ -721,9 +737,10 @@ class MainWindow(QMainWindow):
     def go(self, path: str, record: bool = True, select: list[str] | None = None) -> None:
         if not path:
             return
+        path = plat.norm(path)
         if os.path.isfile(path):
             select = [path]
-            path = os.path.dirname(path)
+            path = plat.norm(os.path.dirname(path))
         if not os.path.isdir(path):
             self.status(f"“{os.path.basename(path)}” is not there any more")
             return
@@ -768,7 +785,7 @@ class MainWindow(QMainWindow):
 
     def go_up(self) -> None:
         cur = self.current_folder
-        parent = os.path.dirname(cur.rstrip("/")) or "/"
+        parent = plat.parent(cur)
         if parent != cur:
             self.go(parent, select=[cur])
 
@@ -777,7 +794,8 @@ class MainWindow(QMainWindow):
         if not os.path.isdir(folder):
             parent = folder
             while parent and not os.path.isdir(parent):
-                parent = os.path.dirname(parent.rstrip("/"))
+                up = plat.parent(parent)
+                parent = "" if up == parent else up   # a drive that is gone: go home
             self.tab.folder = folder = parent or HOME
             self.status("The folder was moved or removed; showing the nearest folder")
         same = folder == self.loaded_folder
@@ -805,9 +823,8 @@ class MainWindow(QMainWindow):
         self.crumbs.set_path(folder)
         self.back_btn.setEnabled(bool(self.tab.back))
         self.fwd_btn.setEnabled(bool(self.tab.forward))
-        self.up_btn.setEnabled(folder != "/")
-        name = "Home" if folder == HOME else (os.path.basename(folder.rstrip("/")) or "This PC")
-        self.setWindowTitle(f"{name} — {APP_NAME}")
+        self.up_btn.setEnabled(not plat.is_root(folder))
+        self.setWindowTitle(f"{self.folder_name(folder)} — {APP_NAME}")
         self.tab_strip.refresh()
         self.sidebar.mark()
         self._update_search_placeholder()
@@ -858,7 +875,18 @@ class MainWindow(QMainWindow):
         return Entry(it.path, it, sub=sub)
 
     def short_path(self, path: str) -> str:
+        if plat.WIN:
+            return plat.native(path)
         return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + "/") else path
+
+    def folder_name(self, folder: str) -> str:
+        """Home, a folder's name, or the drive ("Local Disk (C:)")."""
+        if plat.same(folder, HOME):
+            return "Home"
+        if plat.WIN and plat.is_root(folder):
+            from .items import drive_title
+            return drive_title(folder)
+        return plat.name_of(folder) or "This PC"
 
     def _header(self) -> None:
         if self.search_active():
@@ -869,13 +897,17 @@ class MainWindow(QMainWindow):
             n = len(self.search_results)
             more = "  ·  searching…" if self.search_running else ("  ·  stopped at 3000" if self.search_limited else "")
             self.folder_path.setText(f"{plural(n, 'result')}{more}")
+            self.folder_title.setCursor(Qt.CursorShape.ArrowCursor)
+            self.folder_title.setToolTip("")
         else:
             self.search_eyebrow.hide()
             folder = self.current_folder
-            self.folder_title.setText("Home" if folder == HOME else (os.path.basename(folder.rstrip("/")) or "This PC"))
-            parent = os.path.dirname(folder.rstrip("/"))
+            self.folder_title.setText(self.folder_name(folder))
+            self.folder_title.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.folder_title.setToolTip("Show the full path")
+            parent = plat.parent(folder)
             fm = self.folder_path.fontMetrics()
-            self.folder_path.setText(fm.elidedText(self.short_path(parent) if folder != "/" else "",
+            self.folder_path.setText(fm.elidedText(self.short_path(parent) if not plat.is_root(folder) else "",
                                                    Qt.TextElideMode.ElideLeft, max(80, self.folder_path.width())))
 
     def _chips(self, counts: dict[str, int], total: int) -> None:
@@ -948,7 +980,7 @@ class MainWindow(QMainWindow):
     def add_favorites(self, paths: list[str]) -> None:
         added = []
         for p in paths:
-            p = p.rstrip("/") or "/"
+            p = path_key(p)
             if os.path.exists(p) and not self.is_favorite(p):
                 self.favorites.append(Favorite(path=p))
                 added.append(p)
@@ -1058,6 +1090,39 @@ class MainWindow(QMainWindow):
     def select_all(self) -> None:
         self.active_canvas().select_all()
 
+    def _media_items(self) -> list[Item]:
+        if self.workspace != "browse":
+            return []
+        return [e.item for e in self.canvas.flat if e.item and e.item.category in ("video", "audio")]
+
+    def media_nav(self, path: str) -> tuple[bool, bool]:
+        """Whether there is a previous or next video/audio file in the current list."""
+        media = self._media_items()
+        idx = next((i for i, it in enumerate(media) if it.path == path), -1)
+        if idx < 0:
+            return False, False
+        return idx > 0, idx < len(media) - 1
+
+    def step_media(self, delta: int, autoplay: bool = False) -> bool:
+        """Select the previous (-1) or next (+1) video/audio file in the current list."""
+        media = self._media_items()
+        if not media:
+            return False
+        cur_path = self.preview.current.path if self.preview.current else None
+        idx = next((i for i, it in enumerate(media) if it.path == cur_path), -1)
+        if idx < 0:
+            target = media[0] if delta >= 0 else media[-1]
+        else:
+            nxt = idx + delta
+            if nxt < 0 or nxt >= len(media):
+                return False
+            target = media[nxt]
+        if autoplay:
+            self.preview.video.arm_autoplay()
+        self.canvas.select([target.path])
+        self.canvas.ensure_visible(target.path)
+        return True
+
     def _update_strip(self) -> None:
         """Fill the floating dock: the selection's actions (or this folder's) and the size slider."""
         if not hasattr(self, "dock"):
@@ -1073,7 +1138,8 @@ class MainWindow(QMainWindow):
             label = "This folder"
             items = [D("new", "New Folder…", "folder-plus", self.new_folder, "New", enabled=not searching),
                      D("paste", "Paste here", "clipboard-paste", lambda: self.paste(), "Paste", enabled=not searching),
-                     D("dolphin", "Open in Dolphin", "folder-search", lambda: apps.open_default([self.current_folder]), "Dolphin"),
+                     D("dolphin", f"Open in {plat.FILE_MANAGER}", "folder-search",
+                       lambda: apps.open_folder(self.current_folder), plat.FILE_MANAGER),
                      D("path", "Copy Path", "link", lambda: self.copy_paths([self.current_folder]), "Path")]
         elif browse:
             label = f"{len(paths)} selected"
@@ -1098,7 +1164,7 @@ class MainWindow(QMainWindow):
             items += [D("cut", "Cut", "scissors", self.cut_selection, help="Cut: Paste in another folder moves them there"),
                       D("copy", "Copy", "copy", self.copy_selection),
                       D("reveal", "Show in Folder", "folder-search", lambda: self.reveal(sel()), "Reveal"),
-                      D("trash", "Move to Trash", "trash", self.trash_selection, "Trash")]
+                      D("trash", f"Move to {plat.TRASH}", "trash", self.trash_selection, "Delete" if plat.WIN else "Trash")]
         elif not paths:
             label = "Favorites"
             items = [D("add", "Add folder…", "plus", self.choose_folders_to_favorite, "Add"),
@@ -1213,6 +1279,8 @@ class MainWindow(QMainWindow):
         ext = os.path.splitext(files[0])[1].lstrip(".").lower()
         d = dialogs.OpenWithDialog(self, files[0], self.settings["open_with"].get(ext, ""))
         if not d.exec():
+            if getattr(d, "use_windows", False):   # "More apps…": Windows' own box, which can set the default
+                apps.windows_open_with(files[0])
             return
         app = d.chosen()
         if app is None:
@@ -1223,7 +1291,7 @@ class MainWindow(QMainWindow):
             self.settings["open_with"][ext] = app.id
             self.save_settings()
             same_everywhere = apps.set_default(app, files[0])
-            msg = (f"From now on .{ext} files open with {app.name}, here and in Dolphin" if same_everywhere
+            msg = (f"From now on .{ext} files open with {app.name}, here and in {plat.FILE_MANAGER}" if same_everywhere
                    else f"From now on .{ext} files open with {app.name} in Nour Files")
         self.status(msg)
 
@@ -1232,7 +1300,7 @@ class MainWindow(QMainWindow):
 
     def copy_paths(self, paths: list[str]) -> None:
         data = QMimeData()
-        data.setText("\n".join(paths))
+        data.setText("\n".join(plat.native(p) for p in paths))
         self._set_clipboard(data)
         self.status("Copied the path" if len(paths) == 1 else f"Copied {len(paths)} paths")
 
@@ -1263,7 +1331,7 @@ class MainWindow(QMainWindow):
     def new_tab(self, path: str | None = None) -> None:
         self.capture_tab()
         self.guide.close()
-        self.tabs.append(Tab(path or self.current_folder))
+        self.tabs.append(Tab(plat.norm(path) if path else self.current_folder))
         self.tab_index = len(self.tabs) - 1
         self.tab_strip.rebuild()
         self.kind_filter = None
@@ -1364,7 +1432,7 @@ class MainWindow(QMainWindow):
         m.addAction("Show in Folder", lambda: self.reveal(paths))
         m.addAction("Copy Path", lambda: self.copy_paths(paths))
         m.addSeparator()
-        m.addAction("Move to Trash", self.trash_selection)
+        m.addAction(f"Move to {plat.TRASH}", self.trash_selection)
         return m
 
     def background_menu(self, pos: QPoint) -> None:
@@ -1385,7 +1453,7 @@ class MainWindow(QMainWindow):
         else:
             m.addAction("Add This Folder to Favorites", lambda: self.add_favorites([self.current_folder]))
         m.addAction("Color of This Folder…", lambda: self.choose_color([self.current_folder]))
-        m.addAction("Open in Dolphin", lambda: apps.open_default([self.current_folder]))
+        m.addAction(f"Open in {plat.FILE_MANAGER}", lambda: apps.open_folder(self.current_folder))
         m.addAction("Copy Path", lambda: self.copy_paths([self.current_folder]))
         m.exec(pos)
 
@@ -1477,6 +1545,70 @@ class MainWindow(QMainWindow):
                 self.status(f"“{name}” is now your desktop wallpaper")
         self.bg.run(apps.set_wallpaper, path, done=done)
 
+    def open_trash(self) -> None:
+        if plat.WIN:   # the Recycle Bin is not a folder: File Explorer shows it
+            apps.open_recycle_bin()
+            return
+        tdir = trash_dir()
+        os.makedirs(tdir, exist_ok=True)
+        self.go(tdir)
+
+    def trash_menu(self, pos: QPoint) -> None:
+        if plat.WIN:
+            m = self._menu()
+            m.addAction("Open Recycle Bin", apps.open_recycle_bin)
+            m.addSeparator()
+            empty = m.addAction("Empty Recycle Bin…", lambda: apps.empty_recycle_bin(int(self.winId())))
+            empty.setEnabled(apps.recycle_bin_count() > 0)
+            m.exec(pos)
+            return
+        tdir = trash_dir()
+        m = self._menu()
+        m.addAction("Open Trash", self.open_trash)
+        m.addAction("Open in New Tab", lambda: (os.makedirs(tdir, exist_ok=True), self.new_tab(tdir)))
+        m.addSeparator()
+        empty = m.addAction("Empty Trash…", self.empty_trash)
+        try:
+            has_items = os.path.isdir(tdir) and any(os.scandir(tdir))
+        except OSError:
+            has_items = False
+        empty.setEnabled(has_items)
+        m.exec(pos)
+
+    def empty_trash(self) -> None:
+        import shutil
+        from PySide6.QtWidgets import QMessageBox
+        tdir = trash_dir()
+        if not os.path.isdir(tdir):
+            return
+        reply = QMessageBox.question(
+            self, "Empty Trash",
+            "Permanently delete every item in the Trash? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        info_dir = os.path.join(os.path.dirname(tdir), "info")
+        failed = 0
+        for folder in (tdir, info_dir):
+            if not os.path.isdir(folder):
+                continue
+            try:
+                for entry in os.scandir(folder):
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(entry.path)
+                        else:
+                            os.unlink(entry.path)
+                    except OSError:
+                        failed += 1
+            except OSError:
+                failed += 1
+        self.status("Trash emptied" if not failed else f"Emptied Trash ({failed} items could not be removed)")
+        if self.current_folder == tdir:
+            self.load_folder(keep=False)
+
     def place_menu(self, path: str, pos: QPoint) -> None:
         m = self._menu()
         m.addAction("Open in New Tab", lambda: self.new_tab(path))
@@ -1544,7 +1676,7 @@ class MainWindow(QMainWindow):
             if moved:
                 self.set_undo("Undo move", "move", moved)
             self.load_folder(keep=True, select=[b for _, b in moved] + copied
-                             if os.path.abspath(folder) == self.current_folder else None)
+                             if plat.same(os.path.abspath(folder), self.current_folder) else None)
             if after:
                 after(result)
         self.bg.run(ops.transfer, valid, folder, mode, done=done)
@@ -1606,6 +1738,10 @@ class MainWindow(QMainWindow):
         if self.workspace != "browse" or self.search_active() and not self.selection_paths():
             return
         paths = self.selection_paths()
+        if paths:
+            self.trash_paths(paths)
+
+    def trash_paths(self, paths: list[str]) -> None:
         if not paths:
             return
         self.busy(True)
@@ -1613,15 +1749,15 @@ class MainWindow(QMainWindow):
         def done(result):
             self.busy(False)
             if isinstance(result, Exception):
-                self.status(f"Could not move to the Trash: {result}")
+                self.status(f"Could not move to the {plat.TRASH}: {result}")
                 return
             trashed = result["trashed"]
             if trashed:
-                self.status(f"Moved “{os.path.basename(trashed[0][0])}” to the Trash" if len(trashed) == 1
-                            else f"Moved {len(trashed)} items to the Trash")
+                self.status(f"Moved “{os.path.basename(trashed[0][0])}” to the {plat.TRASH}" if len(trashed) == 1
+                            else f"Moved {len(trashed)} items to the {plat.TRASH}")
                 self.set_undo("Put back", "trash", trashed)
             if result["failed"]:
-                self.status(f"Could not move to the Trash: {', '.join(result['failed'][:3])}")
+                self.status(f"Could not move to the {plat.TRASH}: {', '.join(result['failed'][:3])}")
             if self.search_active():
                 gone = {a for a, _ in trashed}
                 self.search_results = [r for r in self.search_results if r.path not in gone]
@@ -1806,7 +1942,7 @@ class MainWindow(QMainWindow):
 
     def set_folder_color(self, hx: str | None, folders: list[str]) -> None:
         for f in folders:
-            key = f.rstrip("/") or "/"
+            key = path_key(f)
             if hx:
                 self.colors[key] = hx
             else:
