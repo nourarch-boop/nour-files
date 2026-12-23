@@ -195,7 +195,7 @@ def trim_qt(site: Path) -> None:
 # ---------------------------------------------------------------- icon
 
 def make_ico(target: Path) -> None:
-    """A Windows .ico from the app's globe PNGs (16 … 256 px, each kept as PNG inside)."""
+    """A Windows .ico from the app's icon PNGs (16 … 256 px, each kept as PNG inside)."""
     icons = APP_SRC / "nourfiles" / "assets" / "icons"
     sizes = [16, 24, 32, 48, 64, 128, 256]
     blobs = [(s, (icons / f"nour-files-{s}.png").read_bytes()) for s in sizes]

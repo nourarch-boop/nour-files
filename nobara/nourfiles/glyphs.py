@@ -1,39 +1,125 @@
 """Drawn icons: folders (any colour), document pages with their extension, and the favorite star."""
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 
 from . import look
+from .items import fmt_size, plural
 
 
-def folder(p: QPainter, rect: QRectF, color: QColor | None = None) -> None:
-    """A folder in the shape of the Mac version's FolderGlyph: back with a tab, front body."""
-    w = min(rect.width(), rect.height() * 1.22)
-    h = w * 0.80
-    x = rect.center().x() - w / 2
-    y = rect.center().y() - h / 2
-    base = QColor(color) if color is not None else look.p.folder
-    back = base.darker(118) if color is not None else look.p.folder_back
-    radius = max(2.0, w * 0.06)
+_DEFAULT_FOLDER_COLOR = "#245fb7"
+
+_FOLDER_KINDS = (
+    (("screenshots", "screenshot", "screen captures", "screen capture"), "#19804b", "camera"),
+    (("videos", "video", "movies", "movie", "films"), "#157d95", "film"),
+    (("images", "image", "pictures", "photos", "photographs"), "#b46413", "image"),
+    (("documents", "document", "docs"), _DEFAULT_FOLDER_COLOR, "file-text"),
+    (("pdf", "pdfs"), "#b93642", "file-stack"),
+    (("audio", "music", "sounds", "podcasts"), "#b32463", "music"),
+    (("installers", "installer", "packages", "apps"), "#515d6d", "package-open"),
+    (("other", "misc", "miscellaneous"), "#646873", "ellipsis"),
+    (("archives", "archive", "backups", "backup"), "#5c48b9", "archive"),
+    (("downloads", "download"), "#5c48b9", "download"),
+)
+
+
+def _folder_kind(name: str) -> tuple[QColor, str]:
+    words = " " + re.sub(r"[^\w]+|_+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)).casefold() + " "
+    for aliases, color, icon in _FOLDER_KINDS:
+        if any(f" {alias} " in words for alias in aliases):
+            return QColor(color), icon
+    return QColor(_DEFAULT_FOLDER_COLOR), "folder"
+
+
+def folder(p: QPainter, rect: QRectF, color: QColor | None = None, *, name: str = "",
+           stats: tuple[int, int, bool] | None = None, pictures: tuple[QPixmap | None, ...] = ()) -> None:
+    """Paint file cards behind a translucent, tinted folder front."""
+    base, icon = _folder_kind(name)
+    if color is not None:
+        base = QColor(color)
+    scale = min(rect.width() / 100, rect.height() / 94)
+    if scale <= 0:
+        return
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.translate(rect.center().x() - 50 * scale, rect.center().y() - 47 * scale)
+    p.scale(scale, scale)
     p.setPen(Qt.PenStyle.NoPen)
-    tab_w = w * 0.40
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(x, y + h * 0.06, w, h * 0.94), radius, radius)
-    tab = QPainterPath()
-    tab.addRoundedRect(QRectF(x, y, tab_w, h * 0.22), radius, radius)
-    p.setBrush(back)
-    p.drawPath(path.united(tab))
-    body = QRectF(x, y + h * 0.20, w, h * 0.80)
-    grad = QLinearGradient(body.topLeft(), body.bottomLeft())
-    grad.setColorAt(0, base.lighter(108))
-    grad.setColorAt(1, base)
-    p.setBrush(grad)
-    p.drawRoundedRect(body, radius, radius)
-    p.setPen(QPen(QColor(255, 255, 255, 70), max(1.0, w * 0.012)))
-    p.drawLine(QPointF(body.left() + radius, body.top() + 1), QPointF(body.right() - radius, body.top() + 1))
+
+    back = QPainterPath(QPointF(1, 81))
+    back.lineTo(1, 15)
+    back.quadTo(1, 2, 14, 2)
+    back.lineTo(34, 2)
+    back.cubicTo(42, 2, 44, 13, 52, 13)
+    back.lineTo(88, 13)
+    back.quadTo(99, 13, 99, 24)
+    back.lineTo(99, 82)
+    back.quadTo(99, 93, 88, 93)
+    back.lineTo(12, 93)
+    back.quadTo(1, 93, 1, 81)
+    back.closeSubpath()
+    p.fillPath(back, base)
+
+    if stats is None or stats[0]:
+        for x, y, angle, shade in ((19, 25, 2, "#d8ddf0"), (22, 23, 5, "#edf0fa"), (26, 20, 8, "#ffffff")):
+            p.save()
+            p.translate(x, y)
+            p.rotate(angle)
+            p.setBrush(QColor(shade))
+            p.drawRoundedRect(QRectF(0, 0, 65, 54), 3, 3)
+            p.restore()
+        if scale >= 0.58:
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            for index, picture in enumerate(pictures or (None,)):
+                card = QRectF(30 + index * 15, 39 + index * 2, 28, 35)
+                clip = QPainterPath()
+                clip.addRoundedRect(card, 3, 3)
+                p.fillPath(clip, QColor("#f6f8fd"))
+                if picture is not None:
+                    p.save()
+                    p.setClipPath(clip)
+                    side = min(picture.width(), picture.height())
+                    src = QRectF((picture.width() - side) / 2, (picture.height() - side) / 2, side, side)
+                    p.drawPixmap(card, picture, src)
+                    p.restore()
+                else:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor("#c2cbe0"))
+                    p.drawRoundedRect(card.adjusted(4, 5, -6, -27), 1, 1)
+                    p.drawRoundedRect(card.adjusted(4, 12, -4, -20), 1, 1)
+                    p.drawRoundedRect(card.adjusted(4, 19, -10, -13), 1, 1)
+            p.restore()
+
+    face = QPainterPath()
+    face.addRoundedRect(QRectF(1, 37, 98, 56), 11, 11)
+    gradient = QLinearGradient(12, 34, 71, 93)
+    for stop, tone, alpha in ((0.0, 145, 140), (0.53, 120, 176), (1.0, 108, 237)):
+        glass = base.lighter(tone)
+        glass.setAlpha(alpha)
+        gradient.setColorAt(stop, glass)
+    p.fillPath(face, gradient)
+    shine = QRadialGradient(24, 47, 58)
+    shine.setColorAt(0, QColor(255, 255, 255, 58))
+    shine.setColorAt(1, QColor(255, 255, 255, 0))
+    p.fillPath(face, shine)
+    p.setPen(QPen(QColor(255, 255, 255, 175), 0.75))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(face)
+
+    if scale >= 0.52:
+        mark = look.pixmap(icon, QColor("#f5f3ff"), 25, stroke=2.1)
+        p.drawPixmap(QRectF(37.5, 53, 25, 25), mark, QRectF(mark.rect()))
+    if stats is not None and scale >= 0.9:
+        count, size, complete = stats
+        p.setPen(QColor("#ffffff"))
+        p.setFont(look.ui(8, look.BOLD))
+        p.drawText(QPointF(8, 50), plural(count, "item"))
+        p.setFont(look.ui(7.5, look.SEMI))
+        p.drawText(QPointF(8, 87), ("" if complete else "≥ ") + fmt_size(size))
     p.restore()
 
 

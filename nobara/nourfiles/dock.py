@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton, QSlider
+from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider
 
 from . import look
 
@@ -37,6 +37,12 @@ class FloatingDock(QFrame):
         self.label = QLabel("")
         self.items: list[DockItem] = []
         self.buttons: list[QPushButton] = []
+        self.more = QPushButton()
+        self.more.setAccessibleName("More actions")
+        self.more.setToolTip("More actions")
+        self.more.setFixedWidth(30)
+        self.more.clicked.connect(self._show_more)
+        self.more.hide()
         self.line = QFrame()
         self.line.setFixedSize(1, 22)
         self.small, self.large = QLabel(), QLabel()
@@ -98,7 +104,7 @@ class FloatingDock(QFrame):
         while self.lay.count():
             item = self.lay.takeAt(0)
             w = item.widget()
-            if w is not None and w not in (self.label, self.line, self.small, self.slider, self.large):
+            if w is not None and w not in (self.label, self.line, self.small, self.slider, self.large, self.more):
                 w.deleteLater()
         self.buttons = []
         self.lay.addWidget(self.label)
@@ -112,6 +118,7 @@ class FloatingDock(QFrame):
             self.lay.addWidget(b)
             b.show()   # shown now, so the dock measures it before choosing a style
             self.buttons.append(b)
+        self.lay.addWidget(self.more)
         self.lay.addSpacing(2)
         self.lay.addWidget(self.line)
         self.lay.addSpacing(2)
@@ -120,10 +127,23 @@ class FloatingDock(QFrame):
         self.lay.addWidget(self.large)
         self._apply(self.style_name)
 
+    def _show_more(self) -> None:
+        menu = QMenu(self)
+        for item in self.items:
+            action = menu.addAction(look.icon(item.icon, look.p.text, 14), item.title)
+            action.setEnabled(item.enabled)
+            action.triggered.connect(lambda _checked=False, fn=item.fn: fn())
+        menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
+
     def _apply(self, style: str) -> None:
         self.style_name = style
         tight = style in ("tight", "icons", "mini")
-        mini = style == "mini"
+        mini = style in ("mini", "overflow")
+        if mini:
+            tight = True
+        overflow = style == "overflow"
+        self.more.setIcon(look.icon("ellipsis", look.p.text, 14))
+        self.more.setVisible(overflow)
         self.lay.setSpacing(2 if mini else (4 if tight else 6))
         self.small.setVisible(not mini)
         self.large.setVisible(not mini)
@@ -138,6 +158,7 @@ class FloatingDock(QFrame):
             self.label.setStyleSheet(f"color: {look.p.hex['muted']}; padding-right: 2px;")
         self.label.setToolTip(self.label_text.capitalize())
         for b, it in zip(self.buttons, self.items):
+            b.setVisible(not overflow)
             text = it.title if style == "full" else ("" if style in ("icons", "mini") else (it.short or it.title))
             b.setText((" " + text.replace("&", "&&")) if text else "")
             b.setFont(look.ui(11.5 if tight else 12, look.SEMI))
@@ -159,7 +180,7 @@ class FloatingDock(QFrame):
     def fit(self) -> None:
         """The widest style that fits the page, then sit centred near the bottom."""
         room = max(200, self.page.width() - 24)
-        for style in STYLES:
+        for style in (*STYLES, "overflow"):
             self._apply(style)
             if self.sizeHint().width() <= room:
                 break

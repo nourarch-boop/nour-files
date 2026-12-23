@@ -10,7 +10,7 @@ per window, fixed bottom strip for actions, optional Photoshop Style) — for th
 | Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) | `Nour-Files-V1.0-Windows-x64-Full-Setup.exe` (one file, everything inside; `.zip` copy for email) |
 | Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` | `%APPDATA%\Nour Files\` |
 
-Same globe icon (design B "Nour Grey"), same layout, same features. The Nobara notes are further down.
+The Mac edition uses the Nour Grey globe icon. The Linux and Windows editions use the blue folder icon with a silver F badge.
 
 # Mac version
 
@@ -168,7 +168,13 @@ The filing system (rules for where files go, project / revision naming).
 # Nobara version
 
 `nobara/` is the same app for Nobara OS (Fedora-based Linux with KDE Plasma), written in Python with Qt 6
-(PySide6 6.12) and PyMuPDF for PDFs. Same layout, colours, wording and features as the Mac version.
+(PySide6 6.12) and PyMuPDF for PDFs. The Windows edition shares the same Qt interface.
+
+- **Split View** in the Browse toolbar opens two folders side by side. Each pane has its own navigation
+  and floating action dock, and selection in either pane updates the shared preview on the right.
+- **Folder artwork** uses a frosted front with files visible behind it. Larger tiles show the item count
+  and total size. Regular folders default to Documents blue, while category colors and custom folder
+  colors are retained.
 
 ## Install on Nobara
 

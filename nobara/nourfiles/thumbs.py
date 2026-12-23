@@ -1,15 +1,17 @@
 """Pictures of files, made in the background: photos (QImageReader), PDF first pages (PyMuPDF), video frames and audio cover art (ffmpeg)."""
 from __future__ import annotations
 
+import heapq
 import os
 import shutil
 import subprocess
+import time
 from collections import OrderedDict
 
 from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
-from . import plat
+from . import ops, plat
 from .items import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, ext_of
 
 READABLE = None
@@ -122,31 +124,38 @@ def pdf_page_image(path: str, index: int, longest: int) -> QImage | None:
         return None
 
 
-def recent_pictures(folder: str, limit: int = 4) -> list[str]:
-    """The newest pictures inside a folder (for favorite cards)."""
-    found = []
+def recent_folder_files(folder: str, limit: int = 3) -> list[str]:
+    """Pick nearby files, preferring recognizable photo and PDF thumbnails."""
+    recent = []
     try:
-        with os.scandir(folder) as it:
-            for e in it:
-                if e.name.startswith(".") or not e.is_file():
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
                     continue
-                if plat.WIN and plat.hidden(e.name, e.stat()):
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
                     continue
-                ext = ext_of(e.name)
-                if ext in IMAGE_EXTS and ext in qt_readable():
-                    try:
-                        found.append((e.stat().st_mtime, plat.norm(e.path)))
-                    except OSError:
-                        pass
+                if plat.hidden(entry.name, info):
+                    continue
+                ext = ext_of(entry.name)
+                previewable = ext == "pdf" or (ext in IMAGE_EXTS and ext in qt_readable())
+                candidate = (previewable, info.st_mtime, plat.norm(entry.path))
+                if len(recent) < limit:
+                    heapq.heappush(recent, candidate)
+                else:
+                    heapq.heappushpop(recent, candidate)
     except OSError:
         return []
-    found.sort(reverse=True)
-    return [p for _, p in found[:limit]]
+    return [path for _, _, path in sorted(recent, reverse=True)]
 
 
 class _Emitter(QObject):
     done = Signal(str, int, QImage)
     mosaic = Signal(str, list)
+    folder = Signal(str, object, object)
 
 
 class _Job(QRunnable):
@@ -156,10 +165,28 @@ class _Job(QRunnable):
 
     def run(self):
         if self.kind == "mosaic":
-            self.emitter.mosaic.emit(self.path, recent_pictures(self.path))
+            self.emitter.mosaic.emit(self.path, recent_folder_files(self.path))
             return
         img = load_image(self.path, self.bucket)
         self.emitter.done.emit(self.path, self.bucket, img if img is not None else QImage())
+
+
+class _FolderJob(QRunnable):
+    def __init__(self, emitter: _Emitter, path: str, modified: float | None):
+        super().__init__()
+        self.emitter = emitter
+        self.path = path
+        self.modified = modified
+
+    def run(self):
+        try:
+            with os.scandir(self.path) as entries:
+                count = sum(1 for entry in entries if not entry.name.startswith("."))
+            size, _, complete = ops.folder_size(self.path, limit_seconds=0.5)
+            stats = (count, size, complete)
+        except OSError:
+            stats = None
+        self.emitter.folder.emit(self.path, self.modified, stats)
 
 
 class Thumbs(QObject):
@@ -174,12 +201,17 @@ class Thumbs(QObject):
         self.pending: set[tuple] = set()
         self.mosaics: dict[str, list[str]] = {}
         self.mosaic_pending: set[str] = set()
+        self.folder_pool = QThreadPool()
+        self.folder_pool.setMaxThreadCount(2)
+        self.folders: OrderedDict[str, tuple] = OrderedDict()
+        self.folder_pending: set[str] = set()
         self.limit = limit
         self.budget = 600_000_000   # bytes of pictures kept in memory (big preview pictures count for more)
         self.bytes = 0
         self.emitter = _Emitter()
         self.emitter.done.connect(self._done)
         self.emitter.mosaic.connect(self._mosaic_done)
+        self.emitter.folder.connect(self._folder_done)
 
     @staticmethod
     def bucket(size: float) -> int:
@@ -240,15 +272,38 @@ class Thumbs(QObject):
     def mosaic(self, folder: str) -> list[str] | None:
         if folder in self.mosaics:
             return self.mosaics[folder]
-        if folder not in self.mosaic_pending:
+        if folder not in self.mosaic_pending and len(self.mosaic_pending) < 24:
             self.mosaic_pending.add(folder)
             self.pool.start(_Job(self.emitter, folder, 0, "mosaic"))
         return None
+
+    def folder_pictures(self, folder: str, size: int = 96) -> tuple[QPixmap | None, ...]:
+        return tuple(self.get(path, size) for path in (self.mosaic(folder) or ()))
 
     def _mosaic_done(self, folder: str, paths: list):
         self.mosaic_pending.discard(folder)
         self.mosaics[folder] = paths
         self.ready.emit(folder)
+
+    def folder_stats(self, path: str, modified: float | None) -> tuple[int, int, bool] | None:
+        previous = self.folders.get(path)
+        if previous is not None:
+            self.folders.move_to_end(path)
+            old_modified, refreshed, stats = previous
+            if old_modified == modified and time.monotonic() - refreshed < 60:
+                return stats
+        if path not in self.folder_pending and len(self.folder_pending) < 24:
+            self.folder_pending.add(path)
+            self.folder_pool.start(_FolderJob(self.emitter, path, modified))
+        return None
+
+    def _folder_done(self, path: str, modified: float | None, stats) -> None:
+        self.folder_pending.discard(path)
+        self.folders[path] = (modified, time.monotonic(), stats)
+        self.folders.move_to_end(path)
+        while len(self.folders) > 700:
+            self.folders.popitem(last=False)
+        self.ready.emit(path)
 
     def forget_mosaics(self) -> None:
         self.mosaics.clear()

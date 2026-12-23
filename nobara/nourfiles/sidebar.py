@@ -55,7 +55,7 @@ class SidebarRow(QWidget):
         tint = None if self.is_trash else self.win.folder_color(self.path)
         box = QRectF(9, 7, 17, 16)
         if tint is not None and os.path.isdir(self.path):
-            glyphs.folder(p, box, tint)
+            glyphs.folder(p, box, tint, name=self.title)
         else:
             name = self.icon_name if exists else "file"
             pm = look.pixmap(name, look.p.muted, 16)

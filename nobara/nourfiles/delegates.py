@@ -112,8 +112,9 @@ class BrowseDelegate:
         _type_ring(p, r, state, look.p.r(14))
         img = QRectF(r.left() + 10, r.top() + 10, r.width() - 20, r.width() * 0.60)
         if it.is_dir:
-            glyphs.folder(p, img.adjusted(img.width() * 0.16, img.height() * 0.08, -img.width() * 0.16, -img.height() * 0.04),
-                          self.ctx.folder_color(it.path))
+            stats = self.ctx.thumbs.folder_stats(it.path, it.modified) if img.height() >= 85 else None
+            pictures = self.ctx.thumbs.folder_pictures(it.path) if img.height() >= 60 else ()
+            glyphs.folder(p, img, self.ctx.folder_color(it.path), name=it.name, stats=stats, pictures=pictures)
         else:
             draw_picture(p, self.ctx, it, img)
         p.setPen(look.p.text)
@@ -172,7 +173,7 @@ class BrowseDelegate:
         s = max(22.0, float(self.ctx.list_size()))
         icon_box = QRectF(r.left() + 10, r.center().y() - s / 2, s, s)
         if it.is_dir:
-            glyphs.folder(p, icon_box.adjusted(1, 3, -1, -2), self.ctx.folder_color(it.path))
+            glyphs.folder(p, icon_box.adjusted(1, 1, -1, -1), self.ctx.folder_color(it.path), name=it.name)
         else:
             draw_picture(p, self.ctx, it, icon_box)
         cols = self._columns(r)
@@ -214,7 +215,7 @@ class BrowseDelegate:
 
     def paint_drag(self, p: QPainter, r: QRectF, e: Entry) -> None:
         if e.item.is_dir:
-            glyphs.folder(p, r, self.ctx.folder_color(e.item.path))
+            glyphs.folder(p, r, self.ctx.folder_color(e.item.path), name=e.item.name)
         else:
             draw_picture(p, self.ctx, e.item, r)
 
@@ -264,30 +265,14 @@ class FavoriteDelegate:
             if item is not None:
                 draw_picture(p, self.ctx, item, box.adjusted(10, 10, -10, -10))
             return
-        pics = self.ctx.thumbs.mosaic(path) or []
-        pms = [self.ctx.thumbs.get(x, box.width()) for x in pics]
-        pms = [x for x in pms if x is not None and not x.isNull()]
-        if not pms:
-            glyphs.folder(p, box.adjusted(box.width() * 0.3, box.height() * 0.22, -box.width() * 0.3, -box.height() * 0.2),
-                          self.ctx.folder_color(path))
+        if box.height() < 65:
+            glyphs.folder(p, box.adjusted(2, 2, -2, -2), self.ctx.folder_color(path), name=fav.title)
             return
-        gap = 3
-        if len(pms) == 1:
-            _cover(p, pms[0], box, radius)
-        elif len(pms) == 2:
-            half = (box.width() - gap) / 2
-            _cover(p, pms[0], QRectF(box.left(), box.top(), half, box.height()), radius)
-            _cover(p, pms[1], QRectF(box.left() + half + gap, box.top(), half, box.height()), radius)
-        else:
-            half_w = (box.width() - gap) / 2
-            half_h = (box.height() - gap) / 2
-            cells = [QRectF(box.left(), box.top(), half_w, half_h), QRectF(box.left() + half_w + gap, box.top(), half_w, half_h),
-                     QRectF(box.left(), box.top() + half_h + gap, half_w, half_h),
-                     QRectF(box.left() + half_w + gap, box.top() + half_h + gap, half_w, half_h)]
-            if len(pms) == 3:
-                cells = cells[:2] + [QRectF(box.left(), box.top() + half_h + gap, box.width(), half_h)]
-            for pm, cell in zip(pms, cells):
-                _cover(p, pm, cell, radius * 0.6)
+        pictures = self.ctx.thumbs.folder_pictures(path)
+        item = self.ctx.item_for(path)
+        stats = self.ctx.thumbs.folder_stats(path, item.modified) if item is not None and box.height() >= 89 else None
+        glyphs.folder(p, box.adjusted(2, 2, -2, -2), self.ctx.folder_color(path), name=fav.title,
+                      stats=stats, pictures=pictures)
 
     def _star(self, p: QPainter, fav, center: QPointF, size: float) -> None:
         col = self.ctx.folder_color(fav.path) or look.p.muted

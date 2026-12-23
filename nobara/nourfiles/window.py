@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QMimeData, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QSlider,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import APP_NAME, VERSION, apps, dialogs, look, ops, plat
@@ -18,6 +18,7 @@ from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_grou
 from .preview import PreviewPanel
 from .search import Searcher, computer_roots
 from .sidebar import SidebarPanel
+from .splitpane import SplitPane
 from .store import Favorite, Store
 from .thumbs import shared as shared_thumbs
 from .topbar import Breadcrumbs, TabStrip
@@ -98,6 +99,8 @@ class MainWindow(QMainWindow):
         self.expanded = False
         self.working = 0
         self.loaded_folder = ""
+        self.right_pane: SplitPane | None = None
+        self.right_active = False
         if opts.theme:
             self.settings["theme"] = opts.theme
         if opts.view:
@@ -151,6 +154,7 @@ class MainWindow(QMainWindow):
             canvas.type_active = lambda: self.typefind.active
         self.guide = Guide(self)     # the floating sub folder guide (guide.py)
         self._actions()
+        QApplication.instance().focusChanged.connect(self._pane_focus_changed)
         look.on_theme(self._restyle)
         self._restyle()
         self.load_folder(select=opts.select)
@@ -200,6 +204,15 @@ class MainWindow(QMainWindow):
         self.scope_action.setToolTip("Where to search")
         self.scope_action.triggered.connect(self._scope_menu)
         tl.addWidget(self.search_field)
+        self.split_view_button = QPushButton(" Split View")
+        self.split_view_button.setProperty("kind", "chip")
+        self.split_view_button.setCheckable(True)
+        self.split_view_button.setFixedHeight(34)
+        self.split_view_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.split_view_button.setToolTip("Show two folders side by side")
+        look.themed_icon(self.split_view_button, "columns-2", 15)
+        self.split_view_button.clicked.connect(self.set_split_view)
+        tl.addWidget(self.split_view_button)
         self.card = look.card_button("Add to Favorites", "star")
         self.card.clicked.connect(self._card_clicked)
         tl.addWidget(self.card)
@@ -292,7 +305,11 @@ class MainWindow(QMainWindow):
         self.browse_page = self._build_browse()
         self.fav_page = self._build_favorites()
         self.center.addWidget(self.fav_page)
-        self.center.addWidget(self.browse_page)
+        self.folder_split = QSplitter(Qt.Orientation.Horizontal)
+        self.folder_split.setHandleWidth(12)
+        self.folder_split.setChildrenCollapsible(False)
+        self.folder_split.addWidget(self.browse_page)
+        self.center.addWidget(self.folder_split)
         self.preview = PreviewPanel(self)
         self.preview.setMinimumWidth(300)
         self.split.addWidget(self.sidebar)
@@ -357,7 +374,7 @@ class MainWindow(QMainWindow):
         self.ctx = _Context(self)
         self.canvas = ItemCanvas(BrowseDelegate(self.ctx))
         self.canvas.activated.connect(self._browse_activated)
-        self.canvas.selectionChanged.connect(self._selection_changed)
+        self.canvas.selectionChanged.connect(self._left_selection_changed)
         self.canvas.menuRequested.connect(self._browse_menu)
         self.canvas.dropFiles.connect(self._canvas_drop)
         self.canvas.spacePressed.connect(self.toggle_expanded)
@@ -440,10 +457,10 @@ class MainWindow(QMainWindow):
             "unzip": A("Unzip", lambda: self.unzip(self.selection_paths()), "Ctrl+Alt+U"),
             "combine": A("Combine into One PDF…", lambda: self.combine(self.selection_paths())),
             "compress": A("Compress into a Zip", lambda: self.compress(self.selection_paths())),
-            "color": A("Folder Color…", lambda: self.choose_color(self.selection_paths() or [self.current_folder])),
+            "color": A("Folder Color…", lambda: self.choose_color(self.selection_paths() or [self.action_folder])),
             "rename": A("Rename…", self.rename, "F2"),
             "trash": A(f"Move to {plat.TRASH}", self.trash_selection, "Delete"),
-            "reveal": A("Show in Folder", lambda: self.reveal(self.selection_paths() or [self.current_folder]), "Ctrl+Alt+R"),
+            "reveal": A("Show in Folder", lambda: self.reveal(self.selection_paths() or [self.action_folder]), "Ctrl+Alt+R"),
             "favorite": A("Add to Favorites", self._card_clicked, "Ctrl+D"),
             "close_tab": A("Close Tab", lambda: self.close_tab(self.tab_index), "Ctrl+W"),
             "quit": A("Quit", self.close, "Ctrl+Q"),
@@ -453,7 +470,7 @@ class MainWindow(QMainWindow):
             "paste": A("Paste", lambda: self.paste(), "Ctrl+V"),
             "move_here": A("Move Copied Items Here", lambda: self.paste(force_move=True), "Ctrl+Shift+V"),
             "select_all": A("Select All", self.select_all, "Ctrl+A"),
-            "copy_path": A("Copy Path", lambda: self.copy_paths(self.selection_paths() or [self.current_folder]), "Ctrl+Alt+C"),
+            "copy_path": A("Copy Path", lambda: self.copy_paths(self.selection_paths() or [self.action_folder]), "Ctrl+Alt+C"),
             "find": A("Find", lambda: (self.search_field.setFocus(), self.search_field.selectAll()), "Ctrl+F"),
             "ws_fav": A("Favorites", lambda: self.set_workspace("favorites"), "Ctrl+1"),
             "ws_browse": A("Browse", lambda: self.set_workspace("browse"), "Ctrl+2"),
@@ -462,11 +479,11 @@ class MainWindow(QMainWindow):
             "hidden": A("Show Hidden Files", self._toggle_hidden, "Ctrl+H", checkable=True),
             "fill": A("Fill Screen", self.toggle_fill, "Ctrl+Meta+F"),
             "full": A("Full Screen", self.toggle_full, "F11"),
-            "reload": A("Reload", lambda: self.load_folder(keep=True), "F5"),
-            "back": A("Back", self.go_back, ["Alt+Left", "Backspace"]),
-            "forward": A("Forward", self.go_forward, "Alt+Right"),
-            "up": A("Enclosing Folder", self.go_up, "Alt+Up"),
-            "home": A("Home", lambda: self.go(HOME), "Alt+Home"),
+            "reload": A("Reload", lambda: self._pane_nav("reload", lambda: self.load_folder(keep=True)), "F5"),
+            "back": A("Back", lambda: self._pane_nav("go_back", self.go_back), ["Alt+Left", "Backspace"]),
+            "forward": A("Forward", lambda: self._pane_nav("go_forward", self.go_forward), "Alt+Right"),
+            "up": A("Enclosing Folder", lambda: self._pane_nav("go_up", self.go_up), "Alt+Up"),
+            "home": A("Home", lambda: self._pane_nav("go", lambda: self.go(HOME), HOME), "Alt+Home"),
             "next_tab": A("Show Next Tab", lambda: self.show_next_tab(1), "Ctrl+Tab"),
             "prev_tab": A("Show Previous Tab", lambda: self.show_next_tab(-1), "Ctrl+Shift+Tab"),
             "welcome": A("Welcome…", lambda: dialogs.WelcomeDialog(self).exec()),
@@ -564,8 +581,14 @@ class MainWindow(QMainWindow):
     def search_active(self) -> bool:
         return bool(self.search_text.strip())
 
+    @property
+    def action_folder(self) -> str:
+        return self.right_pane.folder if self.right_active else self.current_folder
+
     def active_canvas(self) -> ItemCanvas:
-        return self.fav_canvas if self.workspace == "favorites" else self.canvas
+        if self.workspace == "favorites":
+            return self.fav_canvas
+        return self.right_pane.canvas if self.right_active else self.canvas
 
     def selection_paths(self) -> list[str]:
         return self.active_canvas().selected_keys()
@@ -623,7 +646,10 @@ class MainWindow(QMainWindow):
         self.workspace = ws
         self.switch.choose(ws)
         browse = ws == "browse"
-        self.center.setCurrentWidget(self.browse_page if browse else self.fav_page)
+        self.right_active = False
+        self.center.setCurrentWidget(self.folder_split if browse else self.fav_page)
+        self.split_view_button.setEnabled(browse)
+        self.split_view_button.setChecked(browse and self.right_pane is not None and not self.right_pane.widget.isHidden())
         self.nav_host.setVisible(browse)
         self.fav_title_host.setVisible(not browse)
         self.sort_btn.setVisible(browse)
@@ -643,11 +669,59 @@ class MainWindow(QMainWindow):
             self.save_settings()
         self.active_canvas().setFocus()
 
+    def set_split_view(self, enabled: bool) -> None:
+        if enabled:
+            self.browse_page.setMinimumWidth(220)
+            if self.expanded:
+                self.toggle_expanded()
+            if self.workspace != "browse":
+                self.set_workspace("browse")
+            if self.right_pane is None:
+                other_tab = next((tab.folder for tab in self.tabs if not plat.same(tab.folder, self.current_folder)
+                                  and os.path.isdir(tab.folder)), None)
+                fallback = HOME if not plat.same(HOME, self.current_folder) else plat.parent(HOME)
+                self.right_pane = SplitPane(self, _Context(self, right=True), other_tab or fallback)
+                self.folder_split.addWidget(self.right_pane.widget)
+                self.folder_split.setSizes([1, 1])
+            self.right_pane.widget.show()
+            self.right_pane.reload()
+        elif self.right_pane is not None:
+            self.right_pane.widget.hide()
+            self.browse_page.setMinimumWidth(0)
+            self.right_active = False
+            self.canvas.setFocus()
+        self.split_view_button.setChecked(enabled)
+        self._selection_changed()
+
+    def _pane_nav(self, method: str, primary, *args) -> None:
+        if self.right_active:
+            getattr(self.right_pane, method)(*args)
+        else:
+            primary()
+
+    def _pane_focus_changed(self, _old, focus) -> None:
+        pane = self.right_pane
+        if pane is None or focus is None or self.workspace != "browse" or self.expanded or pane.widget.isHidden():
+            return
+        if focus is pane.widget or pane.widget.isAncestorOf(focus):
+            self._activate_pane(True)
+        elif focus is self.search_field or self.browse_page.isAncestorOf(focus) or self.nav_host.isAncestorOf(focus):
+            self._activate_pane(False)
+
+    def _activate_pane(self, right: bool) -> None:
+        if self.right_active != right:
+            self.right_active = right
+            if right:
+                self.typefind.close()
+            self._selection_changed(refresh_docks=False)
+
     def set_view(self, mode: str) -> None:
         key = "view" if self.workspace == "browse" else "fav_view"
         self.settings[key] = mode
         self.view_switch.choose(mode)
-        self.active_canvas().set_mode(mode)
+        (self.canvas if self.workspace == "browse" else self.fav_canvas).set_mode(mode)
+        if self.workspace == "browse" and self.right_pane is not None:
+            self.right_pane.canvas.set_mode(mode)
         self._update_strip()
         self.save_settings()
 
@@ -660,6 +734,8 @@ class MainWindow(QMainWindow):
         if descending is not None:
             self.settings["descending"] = descending
         self.recompute(keep=True)
+        if self.right_pane is not None:
+            self.right_pane.reload()
         self.save_settings()
 
     def set_group(self, key: str) -> None:
@@ -680,6 +756,8 @@ class MainWindow(QMainWindow):
     def _toggle_hidden(self) -> None:
         self.settings["show_hidden"] = self.a["hidden"].isChecked()
         self.load_folder(keep=True)
+        if self.right_pane is not None:
+            self.right_pane.reload()
         self.save_settings()
 
     def _split_moved(self, *_):
@@ -744,6 +822,7 @@ class MainWindow(QMainWindow):
         if not os.path.isdir(path):
             self.status(f"“{os.path.basename(path)}” is not there any more")
             return
+        self._activate_pane(False)
         if self.search_active():
             self.search_field.blockSignals(True)
             self.search_field.clear()
@@ -1044,7 +1123,7 @@ class MainWindow(QMainWindow):
         if self.workspace == "favorites":
             self.choose_folders_to_favorite()
             return
-        paths = self.selection_paths() or [self.current_folder]
+        paths = self.selection_paths() or [self.action_folder]
         if all(self.is_favorite(p) for p in paths):
             self.remove_favorites(paths)
         else:
@@ -1055,7 +1134,7 @@ class MainWindow(QMainWindow):
             self.card.setText(" Add folder…")
             look.set_card_icon(self.card, "plus")
             return
-        paths = self.selection_paths() or [self.current_folder]
+        paths = self.selection_paths() or [self.action_folder]
         if all(self.is_favorite(p) for p in paths):
             self.card.setText(" In Favorites")
         else:
@@ -1064,14 +1143,18 @@ class MainWindow(QMainWindow):
 
     # ================================================================ selection
 
-    def _selection_changed(self) -> None:
+    def _left_selection_changed(self) -> None:
+        self._activate_pane(False)
+        self._selection_changed()
+
+    def _selection_changed(self, refresh_docks: bool = True) -> None:
         paths = self.selection_paths()
         if self.workspace == "browse":
             items = [self.item_map.get(p) or make_item(p) for p in paths]
             items = [i for i in items if i is not None]
-            folder_item = make_item(self.current_folder) if not items else None
+            folder_item = make_item(self.action_folder) if not items else None
             self.preview.show_items(items, folder_item)
-            total = len(self.canvas.flat)
+            total = len(self.active_canvas().flat)
             size = sum(i.size or 0 for i in items if not i.is_dir)
             parts = [plural(total, "item")]
             if items:
@@ -1084,7 +1167,8 @@ class MainWindow(QMainWindow):
             items = [i for i in items if i is not None]
             self.preview.show_items(items, None)
             self.counts.setText(f"{plural(len(self.favorites), 'favorite')}" + (f"  ·  {len(items)} selected" if items else ""))
-        self._update_strip()
+        if refresh_docks:
+            self._update_strip()
         self._update_card()
 
     def select_all(self) -> None:
@@ -1093,7 +1177,7 @@ class MainWindow(QMainWindow):
     def _media_items(self) -> list[Item]:
         if self.workspace != "browse":
             return []
-        return [e.item for e in self.canvas.flat if e.item and e.item.category in ("video", "audio")]
+        return [e.item for e in self.active_canvas().flat if e.item and e.item.category in ("video", "audio")]
 
     def media_nav(self, path: str) -> tuple[bool, bool]:
         """Whether there is a previous or next video/audio file in the current list."""
@@ -1119,8 +1203,9 @@ class MainWindow(QMainWindow):
             target = media[nxt]
         if autoplay:
             self.preview.video.arm_autoplay()
-        self.canvas.select([target.path])
-        self.canvas.ensure_visible(target.path)
+        canvas = self.active_canvas()
+        canvas.select([target.path])
+        canvas.ensure_visible(target.path)
         return True
 
     def _update_strip(self) -> None:
@@ -1128,22 +1213,28 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "dock"):
             return
         browse = self.workspace == "browse"
-        dock = self.dock if browse else self.fav_dock
-        paths = self.selection_paths()
-        sel = self.selection_paths
+        self._fill_dock(self.dock if browse else self.fav_dock, self.canvas if browse else self.fav_canvas, browse)
+        (self.fav_dock if browse else self.dock).hide()
+        if browse and self.right_pane is not None and not self.right_pane.widget.isHidden():
+            self._fill_dock(self.right_pane.dock, self.right_pane.canvas, True, right=True)
+
+    def _fill_dock(self, dock: FloatingDock, canvas: ItemCanvas, browse: bool, right: bool = False) -> None:
+        sel = canvas.selected_keys
+        paths = sel()
+        folder = self.right_pane.folder if right else self.current_folder
         D = DockItem
         is_dir = [os.path.isdir(p) for p in paths]
         if browse and not paths:
-            searching = self.search_active()
+            searching = not right and self.search_active()
             label = "This folder"
-            items = [D("new", "New Folder…", "folder-plus", self.new_folder, "New", enabled=not searching),
-                     D("paste", "Paste here", "clipboard-paste", lambda: self.paste(), "Paste", enabled=not searching),
+            items = [D("new", "New Folder…", "folder-plus", lambda: self.new_folder(into=folder), "New", enabled=not searching),
+                     D("paste", "Paste here", "clipboard-paste", lambda: self.paste(into=folder), "Paste", enabled=not searching),
                      D("dolphin", f"Open in {plat.FILE_MANAGER}", "folder-search",
-                       lambda: apps.open_folder(self.current_folder), plat.FILE_MANAGER),
-                     D("path", "Copy Path", "link", lambda: self.copy_paths([self.current_folder]), "Path")]
+                       lambda: apps.open_folder(folder), plat.FILE_MANAGER),
+                     D("path", "Copy Path", "link", lambda: self.copy_paths([folder]), "Path")]
         elif browse:
             label = f"{len(paths)} selected"
-            items = [D("open", "Open", "external-link", lambda: self.open_paths(sel())),
+            items = [D("open", "Open", "external-link", lambda: self.open_paths(sel(), right=right)),
                      D("enlarge", "Enlarge", "maximize-2", self.toggle_expanded, help="Enlarge the preview (Space bar)")]
             if all(self.is_favorite(p) for p in paths):
                 items.append(D("fav", "Remove from Favorites", "star", lambda: self.remove_favorites(sel()), "Unfavorite"))
@@ -1157,21 +1248,21 @@ class MainWindow(QMainWindow):
                 items.append(D("pdf", "One PDF…", "file-stack", lambda: self.combine(sel()), "PDF"))
             items.append(D("zip", "Zip", "file-archive", lambda: self.compress(sel())))
             if len(paths) == 1:
-                items.append(D("rename", "Rename…", "pencil", self.rename, "Rename"))
+                items.append(D("rename", "Rename…", "pencil", lambda: self.rename(sel(), canvas), "Rename"))
             else:
-                items.append(D("rename", "Rename in Series…", "pencil", lambda: self.rename_series(sel()), "Series",
+                items.append(D("rename", "Rename in Series…", "pencil", lambda: self.rename_series(sel(), canvas=canvas), "Series",
                                "One name for all, numbered 1, 2, 3… in the order of the list"))
-            items += [D("cut", "Cut", "scissors", self.cut_selection, help="Cut: Paste in another folder moves them there"),
-                      D("copy", "Copy", "copy", self.copy_selection),
+            items += [D("cut", "Cut", "scissors", lambda: self.cut_selection(sel()), help="Cut: Paste in another folder moves them there"),
+                      D("copy", "Copy", "copy", lambda: self.copy_selection(sel())),
                       D("reveal", "Show in Folder", "folder-search", lambda: self.reveal(sel()), "Reveal"),
-                      D("trash", f"Move to {plat.TRASH}", "trash", self.trash_selection, "Delete" if plat.WIN else "Trash")]
+                      D("trash", f"Move to {plat.TRASH}", "trash", lambda: self.trash_paths(sel()), "Delete" if plat.WIN else "Trash")]
         elif not paths:
             label = "Favorites"
             items = [D("add", "Add folder…", "plus", self.choose_folders_to_favorite, "Add"),
                      D("browse", "Browse folders", "folder", lambda: self.set_workspace("browse"), "Browse")]
         else:
             label = f"{len(paths)} selected"
-            items = [D("open", "Open", "external-link", lambda: self.open_paths(sel()))]
+            items = [D("open", "Open", "external-link", lambda: self.open_paths(sel(), right=right))]
             if len(paths) == 1 and is_dir[0]:
                 items.append(D("browse", "Show in Browse", "folder-open", lambda: self.show_in_browse(sel()[0]), "Browse"))
             if len(paths) == 1 and self.settings["fav_sort"] == "mine":
@@ -1188,8 +1279,9 @@ class MainWindow(QMainWindow):
             size, lo, hi, cb, tip = self.settings["icon_size"], 96, 300, self._icon_size, "Size of the files and folders"
         else:
             size, lo, hi, cb, tip = self.settings["fav_card_size"], 160, 380, self._card_size, "Size of the cards"
+        if right:
+            size, cb = self.right_pane.dock_size(mode)
         dock.set_items(label, items, size, lo, hi, cb, tip)
-        (self.fav_dock if browse else self.dock).hide()
 
     def _list_size(self, value: int) -> None:
         self.settings["list_size"] = value
@@ -1239,13 +1331,17 @@ class MainWindow(QMainWindow):
         else:
             self.status("This favorite is not found — it was moved, or its drive is not connected")
 
-    def open_paths(self, paths: list[str]) -> None:
+    def open_paths(self, paths: list[str], *, right: bool | None = None) -> None:
         if not paths:
             return
         dirs = [p for p in paths if os.path.isdir(p)]
         files = [p for p in paths if os.path.isfile(p)]
         if len(dirs) == 1 and not files:
-            self.go(dirs[0])
+            use_right = self.right_active if right is None else right
+            if use_right:
+                self.right_pane.go(dirs[0])
+            else:
+                self.go(dirs[0])
             return
         for d in dirs[1:] if not files else dirs:
             self.new_tab(d)
@@ -1317,6 +1413,7 @@ class MainWindow(QMainWindow):
             return
         self.capture_tab()
         self.guide.close()
+        self._activate_pane(False)
         self.tab_index = i
         if self.search_active():
             self.search_field.clear()
@@ -1331,6 +1428,7 @@ class MainWindow(QMainWindow):
     def new_tab(self, path: str | None = None) -> None:
         self.capture_tab()
         self.guide.close()
+        self._activate_pane(False)
         self.tabs.append(Tab(plat.norm(path) if path else self.current_folder))
         self.tab_index = len(self.tabs) - 1
         self.tab_strip.rebuild()
@@ -1409,8 +1507,8 @@ class MainWindow(QMainWindow):
         m.addAction(f"Compress “{self._amp(os.path.basename(paths[0]))}” into a Zip" if len(paths) == 1
                     else f"Compress {len(paths)} items into a Zip", lambda: self.compress(paths))
         m.addSeparator()
-        m.addAction("Cut", self.cut_selection)
-        m.addAction("Copy", self.copy_selection)
+        m.addAction("Cut", lambda: self.cut_selection(paths))
+        m.addAction("Copy", lambda: self.copy_selection(paths))
         clip_paths, clip_cut = self._clipboard_files()
         if len(dirs) == 1 and not files and clip_paths:
             m.addAction(("Paste Into — Move " if clip_cut else "Paste Into “") +
@@ -1420,7 +1518,7 @@ class MainWindow(QMainWindow):
                 m.addAction("Move Copied Items Into", lambda: self.paste(into=dirs[0], force_move=True))
         m.addSeparator()
         if len(paths) == 1:
-            m.addAction("Rename…", self.rename)
+            m.addAction("Rename…", lambda: self.rename(paths))
         else:
             m.addAction(f"Rename {len(paths)} Items in a Series…", lambda: self.rename_series(paths))
         if dirs and not files:
@@ -1437,7 +1535,7 @@ class MainWindow(QMainWindow):
 
     def background_menu(self, pos: QPoint) -> None:
         m = self._menu()
-        searching = self.search_active()
+        searching = self.search_active() and not self.right_active
         clip_paths, clip_cut = self._clipboard_files()
         paste = m.addAction(f"Paste — Move {plural(len(clip_paths), 'Item')} Here" if clip_cut and clip_paths else "Paste",
                             lambda: self.paste())
@@ -1445,16 +1543,16 @@ class MainWindow(QMainWindow):
         here = m.addAction("Move Here", lambda: self.paste(force_move=True))
         here.setEnabled(bool(clip_paths) and not clip_cut and not searching)
         m.addSeparator()
-        m.addAction("New Folder…", self.new_folder).setEnabled(not searching)
+        m.addAction("New Folder…", lambda: self.new_folder()).setEnabled(not searching)
         m.addAction("Select All", self.select_all)
         m.addSeparator()
-        if self.is_favorite(self.current_folder):
-            m.addAction("Remove This Folder from Favorites", lambda: self.remove_favorites([self.current_folder]))
+        if self.is_favorite(self.action_folder):
+            m.addAction("Remove This Folder from Favorites", lambda: self.remove_favorites([self.action_folder]))
         else:
-            m.addAction("Add This Folder to Favorites", lambda: self.add_favorites([self.current_folder]))
-        m.addAction("Color of This Folder…", lambda: self.choose_color([self.current_folder]))
-        m.addAction(f"Open in {plat.FILE_MANAGER}", lambda: apps.open_folder(self.current_folder))
-        m.addAction("Copy Path", lambda: self.copy_paths([self.current_folder]))
+            m.addAction("Add This Folder to Favorites", lambda: self.add_favorites([self.action_folder]))
+        m.addAction("Color of This Folder…", lambda: self.choose_color([self.action_folder]))
+        m.addAction(f"Open in {plat.FILE_MANAGER}", lambda: apps.open_folder(self.action_folder))
+        m.addAction("Copy Path", lambda: self.copy_paths([self.action_folder]))
         m.exec(pos)
 
     def _fav_canvas_menu(self, key, pos: QPoint) -> None:
@@ -1501,10 +1599,10 @@ class MainWindow(QMainWindow):
             paths = self.selection_paths()
             return self.build_item_menu(paths) if paths else None
         m = self._menu()
-        folder_itself = it.is_dir and it.path == self.current_folder and not self.selection_paths()
+        folder_itself = it.is_dir and it.path == self.action_folder and not self.selection_paths()
         if it.is_dir:
             if not folder_itself:
-                m.addAction("Open", lambda: self.go(it.path))
+                m.addAction("Open", lambda: self.open_paths([it.path]))
             m.addAction("Open in New Tab", lambda: self.new_tab(it.path))
             m.addAction("Color…", lambda: self.choose_color([it.path]))
         else:
@@ -1695,6 +1793,8 @@ class MainWindow(QMainWindow):
         for t in self.tabs:
             if t.folder == old or t.folder.startswith(old + "/"):
                 t.folder = new + t.folder[len(old):]
+        if self.right_pane is not None:
+            self.right_pane.follow_move(old, new)
         self.cut_paths.discard(old)
         if changed:
             self.store.save_favorites(self.favorites)
@@ -1782,8 +1882,8 @@ class MainWindow(QMainWindow):
     def _clipboard_files(self) -> tuple[list[str], bool]:
         return ops.clipboard_files(self._clipboard_data())
 
-    def copy_selection(self) -> None:
-        paths = self.selection_paths()
+    def copy_selection(self, paths: list[str] | None = None) -> None:
+        paths = self.selection_paths() if paths is None else paths
         if not paths:
             return
         self._set_clipboard(ops.clipboard_data(paths, cut=False))
@@ -1791,10 +1891,10 @@ class MainWindow(QMainWindow):
         self._repaint_views()
         self.status(f"Copied “{os.path.basename(paths[0])}”" if len(paths) == 1 else f"Copied {len(paths)} items")
 
-    def cut_selection(self) -> None:
+    def cut_selection(self, paths: list[str] | None = None) -> None:
         if self.workspace != "browse":
             return
-        paths = self.selection_paths()
+        paths = self.selection_paths() if paths is None else paths
         if not paths:
             return
         self._set_clipboard(ops.clipboard_data(paths, cut=True))
@@ -1821,14 +1921,14 @@ class MainWindow(QMainWindow):
             self._repaint_views()
 
     def paste(self, into: str | None = None, force_move: bool = False) -> None:
-        if self.search_active() and into is None:
+        if self.search_active() and not self.right_active and into is None:
             self.status("Paste needs a folder: clear the search first")
             return
         paths, cut = self._clipboard_files()
         if not paths:
             self.status("Nothing to paste: copy or cut some files first")
             return
-        folder = into or self.current_folder
+        folder = into or self.action_folder
         move = cut or force_move
 
         def after(result):
@@ -1839,27 +1939,33 @@ class MainWindow(QMainWindow):
 
     # ================================================================ new folder, rename, colour
 
-    def new_folder(self) -> None:
-        if self.search_active():
+    def new_folder(self, into: str | None = None) -> None:
+        if self.search_active() and not self.right_active and into is None:
             return
-        d = dialogs.TextDialog(self, "New folder", f"In “{os.path.basename(self.current_folder) or 'This PC'}”",
+        folder = into or self.action_folder
+        d = dialogs.TextDialog(self, "New folder", f"In “{os.path.basename(folder) or 'This PC'}”",
                                "New Folder", "Create", "folder-plus", select_stem=False)
         if not d.exec():
             return
         name = ops.sanitize(d.value()) or "New Folder"
-        dest = ops.unique_path(self.current_folder, name)
+        dest = ops.unique_path(folder, name)
         try:
             os.mkdir(dest)
         except OSError as exc:
             self.status(f"Could not create the folder: {exc.strerror}")
             return
         self.status(f"Created the folder “{os.path.basename(dest)}”")
-        self.load_folder(select=[dest])
+        if plat.same(folder, self.current_folder):
+            self.load_folder(select=[dest])
+        if self.right_pane is not None and plat.same(folder, self.right_pane.folder):
+            self.right_pane.reload()
+            self.right_pane.canvas.select([plat.norm(dest)], notify=False)
+            self._selection_changed()
 
-    def rename(self) -> None:
-        paths = self.selection_paths()
+    def rename(self, paths: list[str] | None = None, canvas: ItemCanvas | None = None) -> None:
+        paths = self.selection_paths() if paths is None else paths
         if len(paths) > 1 and self.workspace == "browse":
-            self.rename_series(paths)
+            self.rename_series(paths, canvas=canvas)
             return
         if len(paths) != 1 or self.workspace != "browse":
             return
@@ -1886,9 +1992,9 @@ class MainWindow(QMainWindow):
         else:
             self.load_folder(select=[new])
 
-    def rename_series(self, paths: list[str], name: str | None = None, start: int = 1, pad: bool = False) -> None:
+    def rename_series(self, paths: list[str], name: str | None = None, start: int = 1, pad: bool = False, *, canvas: ItemCanvas | None = None) -> None:
         """Rename the items in one go: 'Lobby 1.jpg', 'Lobby 2.jpg' … in the order of the list."""
-        order = {e.key: i for i, e in enumerate(self.canvas.flat)}
+        order = {e.key: i for i, e in enumerate((canvas or self.active_canvas()).flat)}
         paths = sorted(paths, key=lambda p: order.get(p, 10 ** 6))
         if len(paths) < 2:
             return
@@ -2140,6 +2246,8 @@ class MainWindow(QMainWindow):
     def _repaint_views(self) -> None:
         self.canvas.viewport().update()
         self.fav_canvas.viewport().update()
+        if self.right_pane is not None:
+            self.right_pane.canvas.viewport().update()
 
     # ================================================================ closing
 
@@ -2173,8 +2281,9 @@ class QPushButtonLink(QFrame):
 class _Context:
     """What the drawing code needs to know from the window."""
 
-    def __init__(self, win: MainWindow):
+    def __init__(self, win: MainWindow, right: bool = False):
         self.win = win
+        self.right = right
         self.thumbs = win.thumbs
 
     def folder_color(self, path: str):
@@ -2184,13 +2293,14 @@ class _Context:
         return path in self.win.cut_paths
 
     def searching(self) -> bool:
-        return self.win.search_active()
+        return not self.right and self.win.search_active()
 
     def background_accepts(self, dragging: set) -> bool:
         w = self.win
-        if w.search_active() or w.workspace != "browse":
+        if self.searching() or w.workspace != "browse":
             return False
-        return any(os.path.dirname(p) != w.current_folder for p in dragging)
+        folder = w.right_pane.folder if self.right else w.current_folder
+        return any(not plat.same(os.path.dirname(p), folder) for p in dragging)
 
     def short_path(self, path: str) -> str:
         return self.win.short_path(path)
@@ -2199,7 +2309,7 @@ class _Context:
         return make_item(path)
 
     def list_size(self) -> int:
-        return self.win.settings["list_size"]
+        return self.win.right_pane.list_size if self.right and self.win.right_pane else self.win.settings["list_size"]
 
     def delegate_counts_reset(self) -> None:
         d = getattr(self.win, "fav_canvas", None)

@@ -478,8 +478,7 @@ class PreviewPanel(QFrame):
         self.title.setText(it.name)
         cat = it.category
         if it.is_dir:
-            pics = self.win.thumbs.mosaic(it.path)
-            self._folder_art(it, pics)
+            self._folder_art(it)
         elif it.ext == "pdf":
             self.pdf_page = self.pdf_cache.get(it.path, 0)
             self.pdf_pages = 0
@@ -514,13 +513,11 @@ class PreviewPanel(QFrame):
         self._details(it)
         self._buttons(it)
 
-    def _folder_art(self, it: Item, pics) -> None:
-        pms = [self.win.thumbs.get(x, 400) for x in (pics or [])]
-        pms = [x for x in pms if x is not None]
-        self.stage.mosaic = pms
-        if not pms:
-            color = self.win.folder_color(it.path)
-            self.stage.painter_fn = lambda p, r: glyphs.folder(p, r, color)
+    def _folder_art(self, it: Item) -> None:
+        pictures = self.win.thumbs.folder_pictures(it.path, 192)
+        color = self.win.folder_color(it.path)
+        stats = self.win.thumbs.folder_stats(it.path, it.modified)
+        self.stage.painter_fn = lambda p, r: glyphs.folder(p, r, color, name=it.name, stats=stats, pictures=pictures)
 
     def _uses_stage_picture(self, it: Item | None) -> bool:
         if it is None or it.is_dir or it.ext == "pdf":
@@ -541,11 +538,8 @@ class PreviewPanel(QFrame):
             if self.items:
                 self._show_many_refresh()
             return
-        if cur.is_dir and path == cur.path:
-            self._folder_art(cur, self.win.thumbs.mosaics.get(cur.path))
-            self.stage.update()
-        elif cur.is_dir and path in (self.win.thumbs.mosaics.get(cur.path) or []):
-            self._folder_art(cur, self.win.thumbs.mosaics.get(cur.path))
+        if cur.is_dir and (path == cur.path or path in self.win.thumbs.mosaics.get(cur.path, ())):
+            self._folder_art(cur)
             self.stage.update()
         elif path == cur.path and self._uses_stage_picture(cur):
             self._load_picture(cur)
