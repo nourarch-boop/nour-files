@@ -266,8 +266,12 @@ struct FileRow: View {
             ItemIcon(url: item.url, size: max(m.isSearchActive ? 28 : 20, CGFloat(m.settings.listSize)), isFolder: item.isFolder)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
-                    Text(item.name).font(NFont.ui(13, selected ? .medium : .regular)).foregroundStyle(m.p.text)
-                        .lineLimit(1).truncationMode(.middle)
+                    if m.renaming == item.url { RenameBox(url: item.url, size: 13) }
+                    else {
+                        Text(item.name).font(NFont.ui(13, selected ? .medium : .regular)).foregroundStyle(m.p.text)
+                            .lineLimit(1).truncationMode(.middle)
+                            .contentShape(Rectangle().inset(by: -10)).onTapGesture { m.clickName(item.url) }
+                    }
                     if m.isFavorite(item.url) {
                         Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(m.p.muted)
                     }
@@ -362,6 +366,7 @@ struct ItemMenu: View {
         Button("Reveal in Finder") { m.revealInFinder(targets) }
         Divider()
         Button("Move to Trash") { m.trash(targets) }
+        PropertiesMenuItem(urls: targets)
     }
 }
 
@@ -419,11 +424,13 @@ struct IconTile: View {
             VStack(spacing: 2) {
                 HStack(alignment: .top, spacing: 4) {
                     if m.isFavorite(item.url) { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(m.p.muted).padding(.top, 3) }
+                    if m.renaming == item.url { RenameBox(url: item.url, size: 12, centered: true) }
                     // allow line breaks after _ . - so long file names show in full on two lines
-                    Text(item.name.replacingOccurrences(of: "_", with: "_\u{200B}").replacingOccurrences(of: ".", with: ".\u{200B}")
+                    else { Text(item.name.replacingOccurrences(of: "_", with: "_\u{200B}").replacingOccurrences(of: ".", with: ".\u{200B}")
                             .replacingOccurrences(of: "-", with: "-\u{200B}"))
                         .font(NFont.ui(12, selected ? .semibold : .medium)).foregroundStyle(m.p.text)
                         .lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
+                        .contentShape(Rectangle().inset(by: -4)).onTapGesture { m.clickName(item.url) } }
                 }
                 Text(item.isFolder ? Fmt.day(item.modified) : Fmt.size(item.size))
                     .font(NFont.ui(10.5).monospacedDigit()).foregroundStyle(m.p.muted).lineLimit(1)

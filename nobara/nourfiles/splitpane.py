@@ -60,6 +60,7 @@ class SplitPane:
         self.canvas.activated.connect(lambda path, _mods: self.open_item(path))
         self.canvas.selectionChanged.connect(self.selection_changed)
         self.canvas.menuRequested.connect(window._browse_menu)
+        self.canvas.renamed.connect(lambda old, name: window.rename_to(old, name, self.canvas))
         self.canvas.spacePressed.connect(window.toggle_expanded)
         self.canvas.dropFiles.connect(lambda paths, target, mods: window.drop_into(paths, target or self.folder, mods))
         layout.addWidget(self.canvas, 1)

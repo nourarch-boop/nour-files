@@ -207,6 +207,8 @@ struct LaunchOptions {
     var kind: KindCategory?
     var noWelcome = false
     var splitTest = false
+    var featureTest = false
+    var sessionTest: String?
     var fullPath = false
     var mediaTest = false
     var testWindow = false       // test runs (--data-dir or --test-window): built-in screen only, no keyboard
@@ -259,6 +261,8 @@ struct LaunchOptions {
             case "--desc": o.descending = true
             case "--kind": o.kind = next().flatMap(KindCategory.init(rawValue:))
             case "--split-test": o.splitTest = true
+            case "--feature-test": o.featureTest = true
+            case "--session-test": o.sessionTest = next()
             case "--media-test": o.mediaTest = true
             case "--full-path": o.fullPath = true
             case "--no-welcome": o.noWelcome = true

@@ -106,5 +106,6 @@ struct PreviewMenu: View {
             Button("Add to Favorites") { m.addFavorites([item.url]) }
         }
         Button("Reveal in Finder") { m.revealInFinder([item.url]) }
+        PropertiesMenuItem(urls: [item.url])
     }
 }

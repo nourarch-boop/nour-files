@@ -68,6 +68,7 @@ enum DialogKind: Equatable {
     case newFolder
     case rename(URL)
     case renameSeries([URL])
+    case properties([URL])
     case welcome
     case about
 }
@@ -132,11 +133,18 @@ final class AppModel: ObservableObject {
     weak var host: AppModel?
     @Published var pane: AppModel?
     @Published var splitView = false
-    @Published var paneActive = false
+    @Published var paneActive = false { didSet { if paneActive != oldValue { cameHere = Date() } } }
     /// USB sticks, external disks and network drives, kept up to date by itself (Drives.swift).
     @Published var drives = Locations.volumes()
     @Published var newDrive: String?
+    /// Copies that are running or just finished (Copying.swift); kept by the main model.
+    @Published var copies: [CopyJob] = []
+    /// The item whose name is being typed in the list (InlineRename.swift).
+    @Published var renaming: URL?
+    var renameWork: DispatchWorkItem?
+    var cameHere = Date.distantPast          // when the window or the side was last switched to
     var mirroring = false
+    var savedSession: Session?               // what session.json has (Session.swift)
     let frames = FrameBox()
     @Published var fullPathShown = false
 
@@ -475,6 +483,8 @@ final class AppModel: ObservableObject {
         workspace = .browse
         if host == nil { paneActive = false }
         currentFolder = target
+        cancelRenameClick()
+        renaming = nil
         kindFilter = nil
         selection = []
         focusURL = nil
@@ -861,6 +871,7 @@ final class AppModel: ObservableObject {
 
     func click(_ url: URL) {
         openMenu = nil
+        cancelRenameClick()
         endEditing()
         let flags = NSEvent.modifierFlags
         let clicks = NSApp.currentEvent?.clickCount ?? 1
@@ -1222,6 +1233,7 @@ final class AppModel: ObservableObject {
     }
 
     func beginDrag(_ url: URL) -> NSItemProvider {
+        cancelRenameClick()
         dragging = selection.contains(url) ? orderedSelection : [url]
         return NSItemProvider(object: url as NSURL)
     }
@@ -1241,21 +1253,19 @@ final class AppModel: ObservableObject {
             status = urls.contains(dest) ? "A folder can't go inside itself" : "Already in “\(dest.lastPathComponent)”"
             return
         }
-        status = "\(forceCopy ? "Copying" : "Moving") \(valid.count) item\(valid.count == 1 ? "" : "s") into \(dest.lastPathComponent)…"
+        let into = dest.lastPathComponent
+        // on the same drive a move is instant; to another drive (or with ⌥) the files are copied, with the progress window
+        let toCopy = valid.filter { forceCopy || !AppModel.sameVolume($0, dest) }
+        let toMove = valid.filter { !toCopy.contains($0) }
+        status = "\(toMove.isEmpty ? "Copying" : "Moving") \(valid.count) item\(valid.count == 1 ? "" : "s") into \(into)…"
         DispatchQueue.global(qos: .userInitiated).async {
             var moved: [(from: URL, to: URL)] = []
-            var copied: [URL] = []
             var failed: [String] = []
-            for s in valid {
+            for s in toMove {
                 let target = AppModel.uniqueURL(in: dest, name: s.lastPathComponent)
                 do {
-                    if !forceCopy && AppModel.sameVolume(s, dest) {
-                        try FileManager.default.moveItem(at: s, to: target)
-                        moved.append((s, target))
-                    } else {
-                        try FileManager.default.copyItem(at: s, to: target)
-                        copied.append(target)
-                    }
+                    try FileManager.default.moveItem(at: s, to: target)
+                    moved.append((s, target))
                 } catch {
                     failed.append((error as NSError).localizedDescription)
                 }
@@ -1263,17 +1273,32 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 for (from, to) in moved { self.followMove(from, to) }
                 var parts: [String] = []
-                if moved.count == 1 { parts.append("Moved “\(moved[0].from.lastPathComponent)” into \(dest.lastPathComponent)") }
-                else if moved.count > 1 { parts.append("Moved \(moved.count) items into \(dest.lastPathComponent)") }
-                if copied.count == 1 { parts.append("Copied “\(copied[0].lastPathComponent)” into \(dest.lastPathComponent)") }
-                else if copied.count > 1 { parts.append("Copied \(copied.count) items into \(dest.lastPathComponent)") }
+                if moved.count == 1 { parts.append("Moved “\(moved[0].from.lastPathComponent)” into \(into)") }
+                else if moved.count > 1 { parts.append("Moved \(moved.count) items into \(into)") }
                 if !failed.isEmpty { parts.append("\(failed.count) could not be moved: \(failed[0])") }
-                self.status = parts.joined(separator: " · ")
-                self.undoStep = moved.isEmpty ? nil : UndoStep(label: "Undo move", pairs: moved)
-                if dest == self.currentFolder { self.pendingSelect = moved.map(\.to) + copied }
-                self.load()
+                if !toMove.isEmpty {
+                    self.status = parts.joined(separator: " · ")
+                    self.undoStep = moved.isEmpty ? nil : UndoStep(label: "Undo move", pairs: moved)
+                    if dest == self.currentFolder { self.pendingSelect = moved.map(\.to) }
+                    self.load()
+                }
+                guard !toCopy.isEmpty else { return }
+                if toMove.isEmpty { self.undoStep = nil }
+                self.startCopy(toCopy, to: dest) { r in self.copied(r, toCopy.count, dest, after: parts, select: moved.map(\.to)) }
             }
         }
+    }
+
+    private func copied(_ r: CopyJob.Result, _ asked: Int, _ dest: URL, after: [String] = [], select: [URL] = []) {
+        var parts = after
+        let into = dest.lastPathComponent
+        if r.stopped { parts.append("Copy stopped · \(r.copied.count) of \(asked) items are in \(into)") }
+        else if r.copied.count == 1 { parts.append("Copied “\(r.copied[0].lastPathComponent)” into \(into)") }
+        else if r.copied.count > 1 { parts.append("Copied \(r.copied.count) items into \(into)") }
+        if let f = r.failed.first { parts.append("\(r.failed.count) could not be copied: \(f)") }
+        status = parts.joined(separator: " · ")
+        if dest == currentFolder.standardizedFileURL { pendingSelect = select + r.copied }
+        load()
     }
 
     func trash(_ urls: [URL]) {
@@ -1390,24 +1415,8 @@ final class AppModel: ObservableObject {
     func copyIn(_ urls: [URL], into folder: URL? = nil) {
         let dest = folder ?? currentFolder
         guard workspace == .browse || folder != nil, !urls.isEmpty else { return }
-        let sources = urls
-        status = "Copying \(sources.count) item\(sources.count == 1 ? "" : "s")…"
-        DispatchQueue.global(qos: .userInitiated).async {
-            var done: [URL] = []
-            var failed = 0
-            for s in sources {
-                let target = AppModel.uniqueURL(in: dest, name: s.lastPathComponent)
-                if dest.path.hasPrefix(s.standardizedFileURL.path + "/") { failed += 1; continue }
-                do { try FileManager.default.copyItem(at: s, to: target); done.append(target) } catch { failed += 1 }
-            }
-            DispatchQueue.main.async {
-                var msg = done.count == 1 ? "Copied “\(done[0].lastPathComponent)” into \(dest.lastPathComponent)"
-                                          : "Copied \(done.count) items into \(dest.lastPathComponent)"
-                if failed > 0 { msg += " · \(failed) could not be copied" }
-                self.status = msg
-                if dest == self.currentFolder { self.pendingSelect = done; self.load() }
-            }
-        }
+        status = "Copying \(urls.count) item\(urls.count == 1 ? "" : "s")…"
+        startCopy(urls, to: dest) { r in self.copied(r, urls.count, dest.standardizedFileURL) }
     }
 
     // MARK: - Folder details (favorite tiles, folder previews)

@@ -42,6 +42,9 @@ struct Palette {
              : NSColor(srgbRed: 0xe4 / 255, green: 0xe6 / 255, blue: 0xe8 / 255, alpha: 1)
     }
 
+    /// Problems, and the Properties item of the menus.
+    var danger: Color { dark ? Color(hex: 0xFF6B5A) : Color(hex: 0xC0392B) }
+
     func r(_ value: CGFloat) -> CGFloat { dark ? max(3, min(6, value * corner)) : value }
 
     static let standard = Palette(

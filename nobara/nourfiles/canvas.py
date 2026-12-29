@@ -4,11 +4,13 @@ One widget serves Browse (files) and Favorites (cards); a small delegate draws e
 """
 from __future__ import annotations
 
+import os
+import time
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDrag, QKeyEvent, QMouseEvent, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication
+from PySide6.QtGui import QColor, QDrag, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLineEdit
 
 from . import look
 
@@ -29,8 +31,49 @@ class Section:
     entries: list = field(default_factory=list)
 
 
+class NameEditor(QLineEdit):
+    """The name of an item, typed in the list itself. Return or a click elsewhere keeps it, Esc does not."""
+
+    def __init__(self, canvas: "ItemCanvas", key: str, name: str, is_dir: bool):
+        super().__init__(name, canvas.viewport())
+        self.canvas, self.key = canvas, key
+        self.stem = len(name) if is_dir else len(os.path.splitext(name)[0])
+        self.setFont(look.ui(13, look.MEDIUM))
+        if canvas.mode == "icons":
+            self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h = look.p.hex
+        self.setStyleSheet(f"QLineEdit {{ background: {h['surface']}; color: {h['text']}; border: 1px solid {h['accent_border']};"
+                           f" border-radius: {look.p.r(7):.0f}px; padding: 0 6px; min-height: 0;"
+                           f" selection-background-color: {h['accent']}; selection-color: {h['accent_text']}; }}")
+
+    def begin(self) -> None:
+        self.setFocus()
+        self.setSelection(0, self.stem)
+
+    def event(self, ev):
+        if ev.type() == QEvent.Type.ShortcutOverride:       # every key is for the name while it is typed
+            ev.accept()
+            return True
+        return super().event(ev)
+
+    def keyPressEvent(self, ev):  # noqa: N802
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.canvas.end_rename(keep=True)
+        elif ev.key() == Qt.Key.Key_Escape:
+            self.canvas.end_rename()
+        else:
+            super().keyPressEvent(ev)
+            ev.accept()                                     # nothing goes on to the list
+
+    def focusOutEvent(self, ev):  # noqa: N802
+        super().focusOutEvent(ev)
+        if self.canvas.editor is self and ev.reason() != Qt.FocusReason.PopupFocusReason:
+            self.canvas.end_rename(keep=True)
+
+
 class ItemCanvas(QAbstractScrollArea):
     activated = Signal(str, object)          # key, keyboard modifiers
+    renamed = Signal(str, str)               # key, new name typed in the list (click, wait, click again)
     selectionChanged = Signal()
     menuRequested = Signal(object, QPoint)   # key (or None for empty space), global position
     dropFiles = Signal(list, str, object)    # paths, target folder ('' = this folder), modifiers
@@ -84,6 +127,12 @@ class ItemCanvas(QAbstractScrollArea):
         self._auto.timeout.connect(self._auto_scroll)
         self._auto_dy = 0
         self.type_active = lambda: False   # set by the window
+        self.editor: NameEditor | None = None
+        self._rename_key: str | None = None
+        self._focus_at = 0.0
+        self._rename_timer = QTimer(self)
+        self._rename_timer.setSingleShot(True)
+        self._rename_timer.timeout.connect(self._rename_due)
         look.on_theme(self.viewport().update)
 
     # ------------------------------------------------------------ data
@@ -181,9 +230,11 @@ class ItemCanvas(QAbstractScrollArea):
         sb = self.verticalScrollBar()
         sb.setPageStep(self.viewport().height())
         sb.setRange(0, max(0, self.content_h - self.viewport().height()))
+        self.place_editor()
         self.viewport().update()
 
     def scrollContentsBy(self, dx, dy):  # noqa: N802
+        self.place_editor()
         self.viewport().update()
 
     def _off(self) -> int:
@@ -269,10 +320,15 @@ class ItemCanvas(QAbstractScrollArea):
     # ------------------------------------------------------------ mouse
 
     def mousePressEvent(self, ev: QMouseEvent):  # noqa: N802
-        self.setFocus()
+        self.cancel_rename_click()
+        mine = self.hasFocus() and time.monotonic() - self._focus_at > 0.4      # not the click that only brings you here
+        self.setFocus()                                                         # (a name being typed is kept)
         pos = ev.position()
         key = self.key_at(pos)
         mods = ev.modifiers()
+        if (ev.button() == Qt.MouseButton.LeftButton and mine and key and self.selected == {key}
+                and not mods & ~Qt.KeyboardModifier.KeypadModifier and self._on_name(key, pos)):
+            self._rename_key = key
         if ev.button() == Qt.MouseButton.RightButton:
             if key and key not in self.selected:
                 self.select([key], key)
@@ -320,6 +376,7 @@ class ItemCanvas(QAbstractScrollArea):
         if (pos.toPoint() - self._press).manhattanLength() < QApplication.startDragDistance():
             return
         if self._press_key:
+            self.cancel_rename_click()
             keys = self.selected_keys() or [self._press_key]
             self._press = None
             self._release_select = None
@@ -356,8 +413,75 @@ class ItemCanvas(QAbstractScrollArea):
         self._band = None
         self._auto.stop()
         self.viewport().update()
+        if self._rename_key and ev.button() == Qt.MouseButton.LeftButton:
+            self._rename_timer.start(QApplication.doubleClickInterval())        # a double-click still opens
+
+    # ------------------------------------------------------------ click, wait, click again: rename in place
+
+    def _name_rect(self, key: str) -> QRectF | None:
+        r, e, find = self.rect_of(key), self.entry(key), getattr(self.d, "name_rect", None)
+        return find(r, e, self.mode).translated(0, -self._off()) if r is not None and find else None
+
+    def _on_name(self, key: str, pos: QPointF) -> bool:
+        r = self._name_rect(key)
+        if r is None:
+            return False
+        name = self.entry(key).item.name
+        wide = QFontMetricsF(look.ui(13, look.SEMI)).horizontalAdvance(name) + 16
+        if wide < r.width():
+            r = QRectF(r.center().x() - wide / 2, r.top(), wide, r.height()) if self.mode == "icons" else QRectF(r.left() - 8, r.top(), wide, r.height())
+        return r.contains(pos)
+
+    def cancel_rename_click(self) -> None:
+        self._rename_key = None
+        self._rename_timer.stop()
+
+    def _rename_due(self) -> None:
+        key, self._rename_key = self._rename_key, None
+        if key and self.selected == {key} and self.hasFocus() and self.isVisible():
+            self.start_rename(key)
+
+    def start_rename(self, key: str) -> None:
+        self.end_rename()
+        e = self.entry(key)
+        if e is None or self._name_rect(key) is None:
+            return
+        self.ensure_visible(key)
+        self.editor = NameEditor(self, key, e.item.name, e.item.is_dir)
+        self.place_editor()
+        self.editor.show()
+        self.editor.begin()
+
+    def place_editor(self) -> None:
+        if self.editor is None:
+            return
+        r = self._name_rect(self.editor.key)
+        if r is None:                       # the item left the list
+            self.end_rename()
+            return
+        h = 26
+        top = r.top() - 4 if self.mode == "icons" else r.center().y() - h / 2
+        self.editor.setGeometry(int(r.left() - (0 if self.mode == "icons" else 9)), int(top), int(r.width()), h)
+
+    def end_rename(self, keep: bool = False) -> None:
+        ed, self.editor = self.editor, None
+        if ed is None:
+            return
+        key, name = ed.key, ed.text()
+        had = ed.hasFocus()
+        ed.hide()
+        ed.deleteLater()
+        if had:
+            self.setFocus()
+        if keep:
+            self.renamed.emit(key, name)
+
+    def focusInEvent(self, ev):  # noqa: N802
+        self._focus_at = time.monotonic()
+        super().focusInEvent(ev)
 
     def mouseDoubleClickEvent(self, ev: QMouseEvent):  # noqa: N802
+        self.cancel_rename_click()
         if ev.button() != Qt.MouseButton.LeftButton:
             return
         key = self.key_at(ev.position())
@@ -490,6 +614,7 @@ class ItemCanvas(QAbstractScrollArea):
         return super().event(ev)
 
     def keyPressEvent(self, ev: QKeyEvent):  # noqa: N802
+        self.cancel_rename_click()
         k = ev.key()
         mods = ev.modifiers()
         plain = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier |

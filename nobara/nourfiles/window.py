@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import APP_NAME, VERSION, apps, dialogs, items, look, ops, plat
+from . import APP_NAME, VERSION, apps, copying, dialogs, items, look, ops, plat, properties, session
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
 from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, drives, fmt_size, list_folder, make_item, plural,
@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self.colors: dict[str, str] = store.load_colors()
         self.thumbs = shared_thumbs()
         self.bg = ops.Background()
+        self.copies = copying.CopyLayer(self)
         self.searcher = Searcher()
         self.searcher.batch.connect(self._search_batch)
         self.searcher.finished.connect(self._search_done)
@@ -129,6 +130,19 @@ class MainWindow(QMainWindow):
         if opts.open:
             self.tab_index = next(i for i, t in enumerate(self.tabs) if t.folder == opts.open)
 
+        # reopen where you left off, unless a folder, page or search was asked for
+        self.saved_session = None
+        if not (opts.open or opts.tabs or opts.workspace or opts.search):
+            self.saved_session = self.store._read(session.FILE, None)
+        last = session.tabs(self.saved_session)
+        if last:
+            self.tabs = []
+            for t in last[0]:
+                tab = Tab(t["folder"])
+                tab.back, tab.forward, tab.selection = t["back"], t["forward"], t["selection"]
+                self.tabs.append(tab)
+            self.tab_index = last[1]
+
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(look.app_icon())
         self.watcher = QFileSystemWatcher(self)
@@ -161,7 +175,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().focusChanged.connect(self._pane_focus_changed)
         look.on_theme(self._restyle)
         self._restyle()
-        self.load_folder(select=opts.select)
+        self.load_folder(select=opts.select or (self.tab.selection if last else None))
         self.set_workspace(self.workspace, save=False)
         geo = self.settings["window"]
         if opts.size:
@@ -170,6 +184,12 @@ class MainWindow(QMainWindow):
             self.setGeometry(*geo)
         else:
             self.resize(1400, 880)
+        if last:
+            session.restore(self, self.saved_session)
+        self._session_timer = QTimer(self)
+        self._session_timer.setInterval(3000)
+        self._session_timer.timeout.connect(self.keep_session)
+        self._session_timer.start()
         if opts.search:
             QTimer.singleShot(200, lambda: self.search_field.setText(opts.search))
 
@@ -380,6 +400,7 @@ class MainWindow(QMainWindow):
         self.canvas.activated.connect(self._browse_activated)
         self.canvas.selectionChanged.connect(self._left_selection_changed)
         self.canvas.menuRequested.connect(self._browse_menu)
+        self.canvas.renamed.connect(lambda old, name: self.rename_to(old, name, self.canvas))
         self.canvas.dropFiles.connect(self._canvas_drop)
         self.canvas.spacePressed.connect(self.toggle_expanded)
         lay.addWidget(self.canvas, 1)
@@ -463,6 +484,7 @@ class MainWindow(QMainWindow):
             "compress": A("Compress into a Zip", lambda: self.compress(self.selection_paths())),
             "color": A("Folder Color…", lambda: self.choose_color(self.selection_paths() or [self.action_folder])),
             "rename": A("Rename…", self.rename, "F2"),
+            "properties": A("Properties…", lambda: self.show_properties(), ["Alt+Return", "Alt+Enter", "Ctrl+I"]),
             "trash": A(f"Move to {plat.TRASH}", self.trash_selection, "Delete"),
             "reveal": A("Show in Folder", lambda: self.reveal(self.selection_paths() or [self.action_folder]), "Ctrl+Alt+R"),
             "favorite": A("Add to Favorites", self._card_clicked, "Ctrl+D"),
@@ -505,7 +527,7 @@ class MainWindow(QMainWindow):
         a = self.a
         f = m.addMenu("File")
         for k in ("new_tab", "new_folder", None, "open", "open_with", "open_tab", "enlarge", None, "unzip", "combine",
-                  "compress", "color", "rename", None, "favorite", "reveal", "trash", None, "close_tab", "quit"):
+                  "compress", "color", "rename", None, "favorite", "reveal", "trash", None, "properties", None, "close_tab", "quit"):
             f.addSeparator() if k is None else f.addAction(a[k])
         e = m.addMenu("Edit")
         for k in ("undo", None, "cut", "copy", "paste", "move_here", None, "select_all", "copy_path", "find"):
@@ -613,6 +635,16 @@ class MainWindow(QMainWindow):
 
     def is_favorite(self, path: str) -> bool:
         return any(f.path == path for f in self.favorites)
+
+    def keep_session(self) -> None:
+        """Writes what is on screen when it changed (session.py)."""
+        now = session.capture(self)
+        if now != self.saved_session:
+            self.saved_session = now
+            try:
+                self.store._write(session.FILE, now)
+            except OSError:
+                pass            # a full disk: try again in a few seconds
 
     def save_settings(self) -> None:
         self.settings["open_tabs"] = [t.folder for t in self.tabs]
@@ -1580,6 +1612,7 @@ class MainWindow(QMainWindow):
         m.addAction("Copy Path", lambda: self.copy_paths(paths))
         m.addSeparator()
         m.addAction(f"Move to {plat.TRASH}", self.trash_selection)
+        self._add_properties(m, paths)
         return m
 
     def background_menu(self, pos: QPoint) -> None:
@@ -1602,6 +1635,7 @@ class MainWindow(QMainWindow):
         m.addAction("Color of This Folder…", lambda: self.choose_color([self.action_folder]))
         m.addAction(f"Open in {plat.FILE_MANAGER}", lambda: apps.open_folder(self.action_folder))
         m.addAction("Copy Path", lambda: self.copy_paths([self.action_folder]))
+        self._add_properties(m, [self.action_folder])
         m.exec(pos)
 
     def _fav_canvas_menu(self, key, pos: QPoint) -> None:
@@ -1637,7 +1671,18 @@ class MainWindow(QMainWindow):
             m.addAction("Move Down", lambda: self.move_favorite(p0, 1))
         m.addSeparator()
         m.addAction("Remove from Favorites", lambda: self.remove_favorites(paths))
+        self._add_properties(m, paths)
         return m
+
+    def _add_properties(self, m, paths: list[str]) -> None:
+        """Last in every right-click menu, in red."""
+        m.addSeparator()
+        a = m.addAction(f"Properties of {len(paths)} Items…" if len(paths) > 1 else "Properties…", lambda: self.show_properties(paths))
+        a.setProperty("danger", True)
+
+    def show_properties(self, paths: list[str] | None = None) -> None:
+        paths = paths or self.selection_paths() or [self.action_folder]
+        properties.PropertiesDialog(self, paths).exec()
 
     def preview_menu(self, it, pos: QPoint) -> None:
         """Right-click on the big picture in the preview panel."""
@@ -1674,6 +1719,7 @@ class MainWindow(QMainWindow):
         else:
             m.addAction("Add to Favorites", lambda: self.add_favorites([it.path]))
         m.addAction("Show in Folder", lambda: self.reveal([it.path]))
+        self._add_properties(m, [it.path])
         return m
 
     # ================================================================ desktop wallpaper
@@ -1765,6 +1811,7 @@ class MainWindow(QMainWindow):
         m.addAction("Color…", lambda: self.choose_color([path]))
         if not self.is_favorite(path):
             m.addAction("Add to Favorites", lambda: self.add_favorites([path]))
+        self._add_properties(m, [path])
         m.exec(pos)
 
     def tab_menu(self, i: int, pos: QPoint) -> None:
@@ -1777,6 +1824,7 @@ class MainWindow(QMainWindow):
         if not self.is_favorite(path):
             m.addAction("Add to Favorites", lambda: self.add_favorites([path]))
         m.addAction("Show in Folder", lambda: self.reveal([path]))
+        self._add_properties(m, [path])
         m.exec(pos)
 
     # ================================================================ moving files
@@ -1801,9 +1849,14 @@ class MainWindow(QMainWindow):
         verb = {"copy": "Copying", "move": "Moving"}.get(mode, "Moving")
         self.status(f"{verb} {plural(len(valid), 'item')} into {os.path.basename(folder) or folder}…")
         self.busy(True)
+        job = copying.Job(valid, folder, mode)
+        if job.to_copy:                 # a move on the same drive is instant and needs no window
+            self.copies.start(job)
 
         def done(result):
             self.busy(False)
+            if job.to_copy:
+                self.copies.finished(job, result)
             if isinstance(result, Exception):
                 self.status(f"Could not move: {result}")
                 return
@@ -1821,7 +1874,9 @@ class MainWindow(QMainWindow):
             elif copied:
                 parts.append(f"Copied {len(copied)} items into {name}")
             if failed:
-                parts.append(f"{len(failed)} could not be moved: {failed[0]}")
+                parts.append(f"{len(failed)} could not be {'copied' if job.to_copy else 'moved'}: {failed[0]}")
+            if result["stopped"]:
+                parts.append(f"Stopped · {len(moved) + len(copied)} of {len(valid)} are in {name}")
             self.status("  ·  ".join(parts))
             if moved:
                 self.set_undo("Undo move", "move", moved)
@@ -1829,7 +1884,7 @@ class MainWindow(QMainWindow):
                              if plat.same(os.path.abspath(folder), self.current_folder) else None)
             if after:
                 after(result)
-        self.bg.run(ops.transfer, valid, folder, mode, done=done)
+        self.bg.run(job.run, done=done)
 
     def follow_move(self, old: str, new: str) -> None:
         """Favorites and folder colours follow a moved or renamed folder."""
@@ -2025,10 +2080,13 @@ class MainWindow(QMainWindow):
         d = dialogs.TextDialog(self, "Rename", os.path.basename(old), os.path.basename(old), "Rename", "pencil")
         if not d.exec():
             return
-        name = ops.sanitize(d.value())
+        self.rename_to(old, d.value(), canvas)
+
+    def rename_to(self, old: str, name: str, canvas: ItemCanvas | None = None) -> None:
+        name = ops.sanitize(name)
         if not name or name == os.path.basename(old):
             return
-        new = os.path.join(os.path.dirname(old), name)
+        new = plat.norm(os.path.join(os.path.dirname(old), name))
         if os.path.lexists(new) and os.path.realpath(new) != os.path.realpath(old):
             self.status(f"“{name}” already exists here")
             return
@@ -2043,6 +2101,10 @@ class MainWindow(QMainWindow):
             self._run_search()
         else:
             self.load_folder(select=[new])
+        if self.right_pane is not None and canvas is self.right_pane.canvas:
+            self.right_pane.reload()
+            canvas.select([new], notify=False)
+            self._selection_changed()
 
     def rename_series(self, paths: list[str], name: str | None = None, start: int = 1, pad: bool = False, *, canvas: ItemCanvas | None = None) -> None:
         """Rename the items in one go: 'Lobby 1.jpg', 'Lobby 2.jpg' … in the order of the list."""
@@ -2329,6 +2391,19 @@ class MainWindow(QMainWindow):
             self.status(f"“{gone[-1].title}” was removed")
 
     def closeEvent(self, e):  # noqa: N802
+        if self.copies.busy():
+            d = dialogs.NourDialog(self, "Nour Files  /  Copy", "Files are still being copied.", "Keep copying", "check", cancel=False)
+            d.body.addWidget(look.MutedLabel("If you close now, the copy stops and the item being copied is removed again."))
+            anyway = look.quiet("Close anyway")
+            anyway.clicked.connect(d.reject)
+            d.extra.addWidget(anyway)
+            if d.exec():
+                e.ignore()
+                return
+            self.copies.stop_all()
+            self.bg.wait()
+        self._session_timer.stop()
+        self.keep_session()
         self.drive_watch.stop()
         g = self.normalGeometry() if (self.isMaximized() or self.isFullScreen()) else self.geometry()
         self.settings["window"] = [g.x(), g.y(), g.width(), g.height()]
