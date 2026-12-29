@@ -10,7 +10,7 @@ from . import look, plat
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate
 from .dock import FloatingDock
-from .items import list_folder, sort_items
+from .items import list_folder, on_drive, sort_items
 
 
 class SplitPane:
@@ -74,7 +74,7 @@ class SplitPane:
         old = self.folder
         while not os.path.isdir(self.folder):
             parent = plat.parent(self.folder)
-            if parent == self.folder:
+            if parent == self.folder or (on_drive(self.folder) and not on_drive(parent)):   # the stick was taken out
                 self.folder = plat.norm(os.path.expanduser("~"))
                 break
             self.folder = parent

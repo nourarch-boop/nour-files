@@ -50,6 +50,9 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   shared. The sidebar (Favorites, Locations, Drives, Trash) opens on the side you work in; the Left / Right switch on top
   of it shows and chooses the side, and right-click ▸ Open on the Right Side works any time.
   The right side is a second AppModel tied to the main one (`host` / `pane`). Tests: `--split-test --into <folder>`.
+- **Drives** (USB sticks, disks, network drives) appear in the sidebar when connected and go when removed, by themselves;
+  a side that was on a removed drive goes Home. Mac: `Sources/Drives.swift`; Nobara / Windows: `drivewatch.py` (looks
+  every 2 seconds in the background).
 - **Backspace** goes one step back on the side in use (all versions): the last folder, out of search results, or from the
   Favorites page to the folder. While a name is being typed it removes a letter. Holding it goes back once.
 - **Folder artwork** (`Sources/FolderArt.swift`): as on Nobara / Windows. Counting never downloads cloud-only files.

@@ -10,10 +10,10 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import APP_NAME, VERSION, apps, dialogs, look, ops, plat
+from . import APP_NAME, VERSION, apps, dialogs, items, look, ops, plat
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
-from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, fmt_size, list_folder, make_item, plural,
+from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, drives, fmt_size, list_folder, make_item, plural,
                     sort_items, trash_dir)
 from .preview import PreviewPanel
 from .search import Searcher, computer_roots
@@ -25,6 +25,7 @@ from .topbar import Breadcrumbs, TabStrip
 from .guide import Guide
 from .typefind import TypeFind
 from .dock import DockItem, FloatingDock
+from .drivewatch import DriveWatch
 
 HOME = plat.norm(str(Path.home()))
 
@@ -101,6 +102,9 @@ class MainWindow(QMainWindow):
         self.loaded_folder = ""
         self.right_pane: SplitPane | None = None
         self.right_active = False
+        self.known_drives = drives()
+        self.drive_watch = DriveWatch(self.known_drives, parent=self)
+        self.drive_watch.changed.connect(self.drives_changed)
         if opts.theme:
             self.settings["theme"] = opts.theme
         if opts.view:
@@ -918,6 +922,8 @@ class MainWindow(QMainWindow):
             while parent and not os.path.isdir(parent):
                 up = plat.parent(parent)
                 parent = "" if up == parent else up   # a drive that is gone: go home
+            if items.on_drive(folder) and not items.on_drive(parent):   # the USB stick was taken out: go home
+                parent = ""
             self.tab.folder = folder = parent or HOME
             self.status("The folder was moved or removed; showing the nearest folder")
         same = folder == self.loaded_folder
@@ -2297,7 +2303,33 @@ class MainWindow(QMainWindow):
 
     # ================================================================ closing
 
+    # ================================================================ drives that come and go
+
+    def drives_changed(self, now: list) -> None:
+        """A USB stick, disk or network drive was connected or removed: the sidebar follows by itself."""
+        old = {d.path: d for d in self.known_drives}
+        new = {d.path: d for d in now}
+        self.known_drives = now
+        added = [d for p, d in new.items() if p not in old]
+        gone = [d for p, d in old.items() if p not in new]
+        for d in gone:
+            if plat.inside(self.current_folder, d.path):
+                self.tab.folder = HOME
+                self.load_folder()
+            if self.right_pane is not None and plat.inside(self.right_pane.folder, d.path):
+                self.right_pane.folder = HOME
+                self.right_pane.reload(keep=False)
+        self.sidebar.rebuild()
+        if self.workspace == "favorites":
+            self.rebuild_favorites()
+        if added:
+            self.sidebar.show_path(added[-1].path)
+            self.status(f"“{added[-1].title}” connected · it is under Drives in the sidebar")
+        elif gone:
+            self.status(f"“{gone[-1].title}” was removed")
+
     def closeEvent(self, e):  # noqa: N802
+        self.drive_watch.stop()
         g = self.normalGeometry() if (self.isMaximized() or self.isFullScreen()) else self.geometry()
         self.settings["window"] = [g.x(), g.y(), g.width(), g.height()]
         self.save_settings()

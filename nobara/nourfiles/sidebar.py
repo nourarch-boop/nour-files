@@ -366,6 +366,14 @@ class SidebarPanel(QFrame):
         self.lay.addStretch(1)
         self.mark()
 
+    def show_path(self, path: str) -> None:
+        """Scrolls to a row (a drive that was just connected), once the new rows are laid out."""
+        def go():
+            row = next((r for r in self.rows if r.path == path), None)
+            if row is not None:
+                self.scroll.ensureWidgetVisible(row, 0, 12)
+        QTimer.singleShot(50, go)
+
     def _add(self, row: SidebarRow) -> None:
         self.lay.addWidget(row)
         self.rows.append(row)

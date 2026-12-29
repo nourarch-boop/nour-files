@@ -133,6 +133,9 @@ final class AppModel: ObservableObject {
     @Published var pane: AppModel?
     @Published var splitView = false
     @Published var paneActive = false
+    /// USB sticks, external disks and network drives, kept up to date by itself (Drives.swift).
+    @Published var drives = Locations.volumes()
+    @Published var newDrive: String?
     var mirroring = false
     let frames = FrameBox()
     @Published var fullPathShown = false
@@ -271,6 +274,7 @@ final class AppModel: ObservableObject {
             focusURL = options.select.first
         }
         load()
+        watchDrives()
         if let q = options.search {
             searchScope = options.scope ?? .subfolders
             searchText = q
@@ -571,6 +575,11 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             // the folder itself is gone (moved to the Trash from the other side, or in Finder): show the nearest one left
             var u = self.currentFolder
+            let parts = u.pathComponents      // on a USB stick that was taken out: go Home
+            if parts.count > 2, parts[1] == "Volumes", !Locations.volumes().contains(where: { $0.url.lastPathComponent == parts[2] }) {
+                self.go(to: Locations.home, record: false)
+                return
+            }
             while !FileManager.default.fileExists(atPath: u.path), u.path != "/" { u = u.deletingLastPathComponent() }
             if u != self.currentFolder { self.go(to: u, record: false) } else { self.load() }
         }

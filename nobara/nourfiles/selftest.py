@@ -1017,6 +1017,32 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.remove_favorites([V, V + "/in favorite.txt"])
     win.go(F)
 
+    # --- a USB stick comes and goes: the sidebar follows by itself (a folder stands in for the stick)
+    from . import items as items_mod
+    stick = files / "USB DISK"
+    (stick / "Photos").mkdir(parents=True)
+    real_drives, K = items_mod.drives, S(stick)
+    try:
+        items_mod.drives = lambda: real_drives() + [items_mod.Place("USB DISK", K, "hard-drive")]
+        ok = wait_until(lambda: any(r.path == K for r in side.rows), 8000)
+        check(ok and "connected" in win.status_label.text(), "A USB stick shows under Drives by itself — " + win.status_label.text())
+        wait(300)
+        shot("29 usb stick connected.png")
+        row = side_row(K)
+        top = row.mapTo(side.scroll.viewport(), row.rect().topLeft()).y()
+        check(0 <= top <= side.scroll.viewport().height() - row.height(), "…and is scrolled into view")
+        win.set_split_view(True)
+        win.go(S(stick / "Photos"))
+        win.right_pane.go(K)
+        items_mod.drives = real_drives
+        ok = wait_until(lambda: not any(r.path == K for r in side.rows), 8000)
+        check(ok and win.current_folder == plat.norm(str(Path.home())) and win.right_pane.folder == plat.norm(str(Path.home())) and "removed" in win.status_label.text(),
+              "Taken out: it leaves the list, and both sides that were on it go Home")
+    finally:
+        items_mod.drives = real_drives
+    win.set_split_view(False)
+    win.go(F)
+
     # --- Photoshop Style
     win.canvas.select([f"{F}/R40 render.jpg"])
     win.set_theme("photoshop")
