@@ -68,6 +68,9 @@ struct Settings: Codable {
     var favoritesView: ViewMode = .icons
     var iconSize: Double = 120
     var listSize: Double = 24        // list rows: icon size (the dock's size slider in list view)
+    var colKind: Double = 150        // list columns (Columns.swift)
+    var colDate: Double = 148
+    var colSize: Double = 78
     var favCardSize: Double = 214    // favorite cards (the dock's size slider on Favorites)
     var sortKey: SortKey = .name
     var ascending = true
@@ -95,6 +98,9 @@ struct Settings: Codable {
         favoritesView = (try? c.decodeIfPresent(ViewMode.self, forKey: .favoritesView)) ?? d.favoritesView
         iconSize = (try? c.decodeIfPresent(Double.self, forKey: .iconSize)) ?? d.iconSize
         listSize = (try? c.decodeIfPresent(Double.self, forKey: .listSize)) ?? d.listSize
+        colKind = min(900, max(44, (try? c.decodeIfPresent(Double.self, forKey: .colKind)) ?? d.colKind))
+        colDate = min(900, max(60, (try? c.decodeIfPresent(Double.self, forKey: .colDate)) ?? d.colDate))
+        colSize = min(900, max(48, (try? c.decodeIfPresent(Double.self, forKey: .colSize)) ?? d.colSize))
         favCardSize = (try? c.decodeIfPresent(Double.self, forKey: .favCardSize)) ?? d.favCardSize
         sortKey = (try? c.decodeIfPresent(SortKey.self, forKey: .sortKey)) ?? d.sortKey
         ascending = (try? c.decodeIfPresent(Bool.self, forKey: .ascending)) ?? d.ascending

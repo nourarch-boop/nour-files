@@ -1234,6 +1234,11 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     wait_until(lambda: not r.idle, 3000)
     check(r.folder == S(P) and S(P / "Drawings") in r.canvas.index and win.current_folder == F, "A picked folder shows its sub folders and files on the right")
     check(not r.can_go_up() and not r.back and win.sidebar.side_row.isHidden(), "…Up stops at the picked folder, and the sidebar opens on the left")
+    check(win.left_nav.isVisible() and not win.nav_host.isVisible() and win.left_address.text() == plat.native(F)
+          and win.chip_scroll.isVisible(), "Two panels: Back, Up and the path are inside the left panel too, not in the top bar")
+    top = lambda w: w.mapTo(win, QPoint(0, 0)).y()
+    check(abs(top(win.canvas) - top(r.canvas)) <= 2 and abs(top(win.left_address) - top(r.address)) <= 2,
+          f"…in line with the right panel ({top(win.canvas)} / {top(r.canvas)})")
     r.open_item(S(P / "Drawings"))
     check(r.folder == S(P / "Drawings") and r.can_go_up() and r.address.text().endswith("›  Drawings") and win.canvas.selected_keys() == [S(P)], "…going deeper on the right")
     wait(300)
@@ -1251,7 +1256,54 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.right_pane.go(F)
     wait(300)
     check(win.second_panel() == "split" and r.folder == F and r.address.text() == plat.native(F), "Split View: the right side is on its own again")
+    # the columns of the list: drag the line between two headings, on each side
+    win.set_view("list")
+    win.settings["columns"] = [90, 70, 60]
+    r.columns = [90, 70, 60]
+    wait(200)
+    for canvas, get in ((win.canvas, lambda: win.settings["columns"]), (r.canvas, lambda: r.columns)):
+        side_name = "left" if canvas is win.canvas else "right"
+        other = list(r.columns if canvas is win.canvas else win.settings["columns"])
+        head = next(h[0] for h in canvas.headers if h[1] == "\x00columns")
+        edges = dict(canvas.d.column_edges(head))
+        before = list(get())
+        first = "kind" if "kind" in edges else "date"
+        y = head.center().y() - canvas._off()
+
+        def pull(key, dx):
+            x = dict(canvas.d.column_edges(head))[key]
+            QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(round(x), round(y)))
+            canvas._drag_edge(QPointF(round(x) + dx, y))
+            QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(round(x) + dx, round(y)))
+        pull("size", 8)
+        check(get() == [before[0], before[1] + 8, before[2] - 8], f"Drag the line between Modified and Size ({side_name}): {before} to {get()}")
+        pull(first, 12)
+        i = ("kind", "date").index(first)
+        check(get()[i] == before[i] + (8 if i else 0) - 12, "…and the line after Name gives Name more room")
+        now = canvas.d._columns(head)
+        check(list(now) == ["name", *[k for k in ("kind", "date", "size") if k in edges]], "…and no other column comes in")
+        pull("size", 5000)
+        check(get()[2] == 48, "…a column never disappears")
+        check((r.columns if canvas is win.canvas else win.settings["columns"]) == other, "…the other side keeps its own widths")
+    shot("41 columns.png")
+    QTest.mouseDClick(r.canvas.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(round(dict(r.canvas.d.column_edges(head))["size"]), round(y)))
+    check(r.columns == [150, 140, 84], "A double-click on a line: the standard widths")
+    win.settings["columns"] = [150, 140, 84]
+    win.set_view("icons")
+    win.left_address.setText(plat.native(S(P / "Drawings")))
+    win.left_address.returnPressed.emit()
+    check(win.current_folder == S(P / "Drawings") and win.left_buttons[0].isEnabled(), "A path typed on the left opens there")
+    win.left_buttons[0].click()
+    check(win.current_folder == F, "…and its Back button goes back")
+    win.search_field.setText("plan")
+    wait_until(lambda: win.search_active() and not win.search_running, 5000)
+    shot("39 two panels, search.png")
+    win.search_field.clear()
+    wait(300)
     win.set_split_view(False)
+    check(win.nav_host.isVisible() and not win.left_nav.isVisible() and not win.chip_scroll.isVisible() and win.chips_host.isVisible(),
+          "One panel: they are back in the top bar")
+    shot("40 one panel.png")
     win.search_field.setText("plan")
     wait_until(lambda: win.search_active() and not win.search_running, 5000)
     win = reopen(win)

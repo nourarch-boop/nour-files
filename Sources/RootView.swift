@@ -174,8 +174,10 @@ struct ToolbarBar: View {
         HStack(spacing: 8) {
             Text("Nour Files").font(NFont.ui(19, .bold)).tracking(-0.3).foregroundStyle(m.p.text).fixedSize()
             Pill(text: "Files 1.0")
-            Hairline(vertical: true).frame(height: 26).padding(.horizontal, 4)
-            if m.workspace == .browse {
+            if !m.sideBySide { Hairline(vertical: true).frame(height: 26).padding(.horizontal, 4) }
+            if m.sideBySide {
+                EmptyView()          // each panel has its own Back, Forward, Up and path (PathRow)
+            } else if m.workspace == .browse {
                 QuietButton(title: "", icon: "chevron.left", compact: true, enabled: !m.back.isEmpty) { m.goBack() }.help("Back")
                 QuietButton(title: "", icon: "chevron.right", compact: true, enabled: !m.forward.isEmpty) { m.goForward() }.help("Forward")
                 QuietButton(title: "", icon: "arrow.up", compact: true, enabled: m.canGoUp) { m.goUp() }.help("Enclosing folder")

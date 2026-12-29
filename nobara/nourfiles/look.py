@@ -13,7 +13,7 @@ from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton,
-                               QSizePolicy, QWidget, QWidgetItem)
+                               QScrollArea, QSizePolicy, QWidget, QWidgetItem)
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
@@ -548,6 +548,50 @@ def drop_button(label: str, value: str) -> QPushButton:
 
 def set_drop_text(b: QPushButton, label: str, value: str) -> None:
     b.setText(f"{label}   {value}  ⌄" if label else f"{value}  ⌄")
+
+
+class SideScroll(QScrollArea):
+    """One line of chips at the right end of a title row; the wheel moves it sideways when there are too many."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self.viewport().setAutoFillBackground(False)
+        self.setFixedHeight(32)
+        self.setMinimumWidth(120)
+
+    def holds(self, w) -> bool:
+        return self.widget() is w
+
+    def hold(self, w) -> None:
+        self.setWidget(w)
+        w.setAutoFillBackground(False)
+        self.fit()
+
+    def release(self):
+        w = self.takeWidget()
+        w.setMinimumSize(0, 0)
+        w.setMaximumSize(16777215, 16777215)
+        return w
+
+    def fit(self) -> None:
+        w = self.widget()
+        if w is None:
+            return
+        flow = w.layout()
+        sizes = [flow.itemAt(i).sizeHint() for i in range(flow.count())]
+        w.setFixedSize(sum(s.width() for s in sizes) + 6 * max(0, len(sizes) - 1) + 2, max([s.height() for s in sizes], default=28))
+        w.show()
+
+    def wheelEvent(self, e):  # noqa: N802
+        d = e.angleDelta()
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - (d.x() or d.y()))
+        e.accept()
 
 
 class FlowLayout(QLayout):

@@ -106,6 +106,8 @@ class ItemCanvas(QAbstractScrollArea):
         self.accept_background_drops = True
         self.bottom_room = 72          # space under the last row so the floating dock never hides it
         self.list_header = True
+        self._edge = None            # the line between two headings that is being dragged
+        self._over_edge = False
         self.empty_text = ""
         self._press: QPoint | None = None
         self._press_key: str | None = None
@@ -319,7 +321,30 @@ class ItemCanvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------ mouse
 
+    # ------------------------------------------------------------ list headings: drag the line between two of them
+
+    def _edge_at(self, pos: QPointF):
+        """(heading row, column on the right of the line) under the mouse."""
+        find = getattr(self.d, "column_edges", None)
+        if self.mode == "icons" or find is None:
+            return None
+        at = QPointF(pos.x(), pos.y() + self._off())
+        for r, title, _n in self.headers:
+            if title == "\x00columns" and r.contains(at):
+                return next(((r, key) for key, x in find(r) if abs(x - at.x()) <= 6), None)
+        return None
+
+    def _drag_edge(self, pos: QPointF) -> None:
+        r, key, x, start = self._edge
+        self.d.move_edge(r, key, pos.x() - x, start)
+        self.viewport().update()
+
     def mousePressEvent(self, ev: QMouseEvent):  # noqa: N802
+        edge = self._edge_at(ev.position()) if ev.button() == Qt.MouseButton.LeftButton else None
+        if edge:
+            self.cancel_rename_click()
+            self._edge = (*edge, ev.position().x(), list(self.d.ctx.columns()))
+            return
         self.cancel_rename_click()
         mine = self.hasFocus() and time.monotonic() - self._focus_at > 0.4      # not the click that only brings you here
         self.setFocus()                                                         # (a name being typed is kept)
@@ -367,6 +392,14 @@ class ItemCanvas(QAbstractScrollArea):
 
     def mouseMoveEvent(self, ev: QMouseEvent):  # noqa: N802
         pos = ev.position()
+        if self._edge:
+            self._drag_edge(pos)
+            return
+        if not ev.buttons():
+            over = self._edge_at(pos) is not None
+            if over != self._over_edge:
+                self._over_edge = over
+                self.viewport().setCursor(Qt.CursorShape.SplitHCursor if over else Qt.CursorShape.ArrowCursor)
         if not (ev.buttons() & Qt.MouseButton.LeftButton) or self._press is None:
             key = self.key_at(pos)
             if key != self.hover_key:
@@ -403,6 +436,9 @@ class ItemCanvas(QAbstractScrollArea):
         self.viewport().update()
 
     def mouseReleaseEvent(self, ev: QMouseEvent):  # noqa: N802
+        if self._edge:
+            self._edge = None
+            return
         if self._release_select and self._press is not None:
             self.selected = {self._release_select}
             self.anchor = self._release_select
@@ -483,6 +519,10 @@ class ItemCanvas(QAbstractScrollArea):
     def mouseDoubleClickEvent(self, ev: QMouseEvent):  # noqa: N802
         self.cancel_rename_click()
         if ev.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._edge_at(ev.position()):          # back to the standard widths
+            self.d.ctx.reset_columns()
+            self.viewport().update()
             return
         key = self.key_at(ev.position())
         if key:

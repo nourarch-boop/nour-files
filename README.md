@@ -71,6 +71,10 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
 - **Eject** a USB stick or external drive: right-click on it under Drives. Never by force; both sides leave the drive first and go
   back when a file on it is still open. `Sources/Eject.swift`, `nobara/nourfiles/eject.py` (udisks on Linux, Explorer's own
   Eject on Windows).
+- **Two panels**: Back, Forward, Up and the path sit inside each panel, in line with each other, and the kinds move up to the title
+  row; with one panel they are in the top bar. `PathRow` in `Sources/Split.swift`, `_place_nav` in `window.py`.
+- **List columns**: drag the line between two headings to resize them, on each side separately; double-click it for the standard
+  widths. Names keep their room: a narrow panel leaves out the kind, then the date. `Sources/Columns.swift`, `delegates.py`.
 - **Backspace** goes one step back on the side in use (all versions): the last folder, out of search results, or from the
   Favorites page to the folder. While a name is being typed it removes a letter. Holding it goes back once.
 - **Folder artwork** (`Sources/FolderArt.swift`): as on Nobara / Windows. Counting never downloads cloud-only files.

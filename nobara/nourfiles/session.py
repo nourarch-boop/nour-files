@@ -43,6 +43,7 @@ def capture(win) -> dict:
         "right": _place(r.folder, r.back, r.forward, r.canvas.selected_keys()) if split else None,
         "right_active": bool(split and win.right_active),
         "right_sizes": [r.icon_size, r.list_size] if split else [],
+        "right_columns": list(r.columns) if split else [],
         "split_sizes": win.folder_split.sizes() if split and browse and not win.expanded else [],
         "kind": win.kind_filter or "", "search": win.search_field.text().strip() if searching else "", "scope": win.search_scope,
         "favorites": [] if browse else win.fav_canvas.selected_keys()[:MOST],
@@ -83,6 +84,9 @@ def restore(win, data: dict) -> None:
         sizes = data.get("right_sizes")
         if isinstance(sizes, list) and len(sizes) == 2 and all(isinstance(x, int) and 16 <= x <= 400 for x in sizes):
             r.icon_size, r.list_size = sizes
+        cols = data.get("right_columns")
+        if isinstance(cols, list) and len(cols) == 3 and all(isinstance(x, int) and 40 <= x <= 900 for x in cols):
+            r.columns = cols
         r.reload()
         r.canvas.select(_list(right.get("selection")), notify=False)
         widths = data.get("split_sizes")
