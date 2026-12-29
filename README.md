@@ -65,6 +65,12 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
 - **Reopen where you left off**: page, tabs with their Back history, Split View and the side in use, selection, search, enlarged
   preview, full screen. Kept in session.json; not used when a folder is given on the command line. `Sources/Session.swift`,
   `session.py`. Test switches on the Mac: `--feature-test`, `--session-test`.
+- **Split View | Detail View** (top row; ⌥⌘S and ⇧⌥⌘S on the Mac): the second panel is a folder of its own, or shows what is
+  inside the folder picked on the left. In Detail View the sidebar opens on the left and Up on the right stops at the picked
+  folder. `Sources/Detail.swift`, `splitpane.py` (`set_root`), `window.py` (`set_second`).
+- **Eject** a USB stick or external drive: right-click on it under Drives. Never by force; both sides leave the drive first and go
+  back when a file on it is still open. `Sources/Eject.swift`, `nobara/nourfiles/eject.py` (udisks on Linux, Explorer's own
+  Eject on Windows).
 - **Backspace** goes one step back on the side in use (all versions): the last folder, out of search results, or from the
   Favorites page to the folder. While a name is being typed it removes a letter. Holding it goes back once.
 - **Folder artwork** (`Sources/FolderArt.swift`): as on Nobara / Windows. Counting never downloads cloud-only files.

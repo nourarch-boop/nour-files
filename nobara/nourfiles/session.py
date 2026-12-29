@@ -39,7 +39,7 @@ def capture(win) -> dict:
     r = win.right_pane
     split = r is not None and not r.widget.isHidden()
     return {
-        "page": win.workspace, "tabs": tabs, "tab": win.tab_index, "split": split,
+        "page": win.workspace, "tabs": tabs, "tab": win.tab_index, "split": split, "detail": bool(split and win.detail_view),
         "right": _place(r.folder, r.back, r.forward, r.canvas.selected_keys()) if split else None,
         "right_active": bool(split and win.right_active),
         "right_sizes": [r.icon_size, r.list_size] if split else [],
@@ -88,6 +88,8 @@ def restore(win, data: dict) -> None:
         widths = data.get("split_sizes")
         if isinstance(widths, list) and len(widths) == 2 and all(isinstance(x, int) and x > 0 for x in widths):
             QTimer.singleShot(0, win, lambda: win.folder_split.setSizes(widths))
+        if data.get("detail"):
+            win.set_second("detail", keep=True)
     if win.workspace != page:
         win.set_workspace(page, save=False)
     if page == "favorites":

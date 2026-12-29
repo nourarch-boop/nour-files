@@ -133,10 +133,18 @@ final class AppModel: ObservableObject {
     weak var host: AppModel?
     @Published var pane: AppModel?
     @Published var splitView = false
+    @Published var detailView = false        // the second panel follows the folder picked on the left (Detail.swift)
+    @Published var detailIdle = false        // on the right side: nothing is picked
+    @Published var detailRoot: URL?          // on the right side: the picked folder
+    var detailPick: URL?
+    var detailWork: DispatchWorkItem?
+    var detailKeep = false
     @Published var paneActive = false { didSet { if paneActive != oldValue { cameHere = Date() } } }
     /// USB sticks, external disks and network drives, kept up to date by itself (Drives.swift).
     @Published var drives = Locations.volumes()
     @Published var newDrive: String?
+    var ejecting: String?                    // the drive that is being ejected (Eject.swift)
+    @Published var toast: Toast?
     /// Copies that are running or just finished (Copying.swift); kept by the main model.
     @Published var copies: [CopyJob] = []
     /// The item whose name is being typed in the list (InlineRename.swift).
@@ -516,11 +524,11 @@ final class AppModel: ObservableObject {
 
     func goUp() {
         let parent = currentFolder.deletingLastPathComponent()
-        guard parent.path != currentFolder.path else { return }
+        guard canGoUp, parent.path != currentFolder.path else { return }
         go(to: parent, select: [currentFolder])
     }
 
-    var canGoUp: Bool { currentFolder.path != "/" }
+    var canGoUp: Bool { currentFolder.path != "/" && currentFolder != detailRoot }
 
     // MARK: - Loading the folder
 
@@ -936,6 +944,7 @@ final class AppModel: ObservableObject {
     private func selectionChanged() {
         if pdfView == nil || previewItem?.category != .pdf { pdfPage = 0; pdfPages = 0 }
         if active === self { window?.refreshQuickLook(urls: orderedSelection) }
+        followPick()
     }
 
     // MARK: - Opening

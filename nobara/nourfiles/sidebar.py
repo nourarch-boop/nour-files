@@ -380,9 +380,8 @@ class SidebarPanel(QFrame):
 
     def mark(self) -> None:
         w = self.win
-        both = w.side_by_side()
-        right = both and w.right_active
-        self.side_row.setVisible(both)
+        right = w.second_panel() == "split" and w.right_active
+        self.side_row.setVisible(w.second_panel() == "split")
         self.side_switch.choose("right" if right else "left")
         current = w.action_folder if right or (w.workspace == "browse" and not w.search_active()) else None
         for row in self.rows:

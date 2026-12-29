@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QFileSystemWatcher, QTimer
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from . import look, plat
 from .canvas import Entry, ItemCanvas, Section
@@ -21,6 +21,8 @@ class SplitPane:
         self.icon_size = window.settings["icon_size"]
         self.back: list[str] = []
         self.forward: list[str] = []
+        self.root = ""          # Detail View: the folder picked on the left; Up stops there
+        self.idle = False       # Detail View with nothing picked
 
         self.widget = look.panel()
         self.widget.setMinimumWidth(220)
@@ -52,17 +54,21 @@ class SplitPane:
         choose.setAccessibleName(choose.toolTip())
         choose.clicked.connect(self.choose_folder)
         header.addWidget(choose)
-        layout.addLayout(header)
-        layout.addWidget(look.hairline())
+        self.choose_button = choose
+        self.header = QWidget()
+        self.header.setLayout(header)
+        layout.addWidget(self.header)
+        self.line = look.hairline()
+        layout.addWidget(self.line)
 
         self.canvas = ItemCanvas(BrowseDelegate(context))
         self.canvas.setAccessibleName("Right pane files")
         self.canvas.activated.connect(lambda path, _mods: self.open_item(path))
         self.canvas.selectionChanged.connect(self.selection_changed)
-        self.canvas.menuRequested.connect(window._browse_menu)
+        self.canvas.menuRequested.connect(lambda key, pos: None if self.idle else window._browse_menu(key, pos))
         self.canvas.renamed.connect(lambda old, name: window.rename_to(old, name, self.canvas))
         self.canvas.spacePressed.connect(window.toggle_expanded)
-        self.canvas.dropFiles.connect(lambda paths, target, mods: window.drop_into(paths, target or self.folder, mods))
+        self.canvas.dropFiles.connect(lambda paths, target, mods: None if self.idle else window.drop_into(paths, target or self.folder, mods))
         layout.addWidget(self.canvas, 1)
         self.dock = FloatingDock(self.widget)
         self.watcher = QFileSystemWatcher(self.widget)
@@ -71,7 +77,30 @@ class SplitPane:
         self.timer.timeout.connect(self.reload)
         self.reload()
 
+    def set_root(self, root: str, idle: bool = False) -> None:
+        """Detail View: stay inside `root`; idle shows a hint until a folder is picked. ("" and not idle = Split View.)"""
+        self.root, self.idle = root, idle
+        self.header.setVisible(not idle)
+        self.line.setVisible(not idle)
+        self.choose_button.setVisible(not root)
+        self.address.setReadOnly(bool(root))
+        self.address.setModified(False)
+        self.dock.setVisible(not idle)
+        self.reload(keep=False)
+
+    def trail(self) -> str:
+        """Detail View: the way from the picked folder to here."""
+        names = [n for n in self.folder[len(self.root):].split("/") if n]
+        return "  ›  ".join([self.window.folder_name(self.root), *names])
+
     def reload(self, keep: bool = True) -> None:
+        if self.idle:
+            self.title.setText("Detail View")
+            self.canvas.empty_text = "Pick a folder on the left to see what is inside it."
+            self.canvas.set_sections([], keep=False)
+            if self.window.right_pane is self:
+                self.window._selection_changed()
+            return
         old = self.folder
         while not os.path.isdir(self.folder):
             parent = plat.parent(self.folder)
@@ -82,11 +111,11 @@ class SplitPane:
         native = plat.native(self.folder)
         self.title.setText(self.window.folder_name(self.folder))
         if not self.address.hasFocus() or not self.address.isModified() or old != self.folder:
-            self.address.setText(native)
-        self.address.setToolTip(native + "\nType a folder path and press Enter")
+            self.address.setText(self.trail() if self.root else native)
+        self.address.setToolTip(native if self.root else native + "\nType a folder path and press Enter")
         self.back_button.setEnabled(bool(self.back))
         self.forward_button.setEnabled(bool(self.forward))
-        self.up_button.setEnabled(not plat.is_root(self.folder))
+        self.up_button.setEnabled(self.can_go_up())
         watched = self.watcher.directories()
         if watched != [self.folder]:
             if watched:
@@ -142,7 +171,7 @@ class SplitPane:
             self.address.setModified(False)
             self.reload(keep=False)
         else:
-            self.address.setText(plat.native(self.folder))
+            self.address.setText(self.trail() if self.root else plat.native(self.folder))
         self.canvas.setFocus()
 
     def show(self, path: str) -> None:
@@ -155,6 +184,8 @@ class SplitPane:
             self.go(plat.norm(path))
 
     def open_address(self) -> None:
+        if self.root:
+            return
         path = os.path.expanduser(self.address.text())
         if path:
             self.go(plat.norm(os.path.abspath(os.path.join(self.folder, path))))
@@ -181,8 +212,12 @@ class SplitPane:
         self.reload(keep=False)
         self.canvas.setFocus()
 
+    def can_go_up(self) -> bool:
+        return not plat.is_root(self.folder) and self.folder != self.root
+
     def go_up(self) -> None:
-        self.go(plat.parent(self.folder))
+        if self.can_go_up():
+            self.go(plat.parent(self.folder))
 
     def open_item(self, path: str) -> None:
         if os.path.isdir(path):

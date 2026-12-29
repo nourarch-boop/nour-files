@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import APP_NAME, VERSION, apps, copying, dialogs, items, look, ops, plat, properties, session
+from . import APP_NAME, VERSION, apps, copying, dialogs, eject, items, look, ops, plat, properties, session
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
 from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, drives, fmt_size, list_folder, make_item, plural,
@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self.right_pane: SplitPane | None = None
         self.right_active = False
         self.known_drives = drives()
+        self.ejecting = ""
         self.drive_watch = DriveWatch(self.known_drives, parent=self)
         self.drive_watch.changed.connect(self.drives_changed)
         if opts.theme:
@@ -228,15 +229,26 @@ class MainWindow(QMainWindow):
         self.scope_action.setToolTip("Where to search")
         self.scope_action.triggered.connect(self._scope_menu)
         tl.addWidget(self.search_field)
-        self.split_view_button = QPushButton(" Split View")
-        self.split_view_button.setProperty("kind", "chip")
-        self.split_view_button.setCheckable(True)
-        self.split_view_button.setFixedHeight(34)
-        self.split_view_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.split_view_button.setToolTip("Show two folders side by side")
-        look.themed_icon(self.split_view_button, "columns-2", 15)
-        self.split_view_button.clicked.connect(self.set_split_view)
-        tl.addWidget(self.split_view_button)
+        self.detail_view = False          # the second panel follows the folder picked on the left
+        self.detail_pick = ""
+        self._detail_timer = QTimer(self, singleShot=True, interval=120)
+        self._detail_timer.timeout.connect(self.show_pick)
+        self.second_buttons: dict[str, QPushButton] = {}
+        for mode, title, icon_name, tip in (
+            ("split", "Split View", "columns-2", "Split View: a second folder of its own, next to the first"),
+            ("detail", "Detail View", "panel-detail", "Detail View: what is inside the folder you pick on the left"),
+        ):
+            b = QPushButton(" " + title)
+            b.setProperty("kind", "chip")
+            b.setCheckable(True)
+            b.setFixedHeight(34)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setAccessibleName(title)
+            look.themed_icon(b, icon_name, 15)
+            b.clicked.connect(lambda _=False, m=mode: self.set_second("" if self.second_panel() == m else m))
+            tl.addWidget(b)
+            self.second_buttons[mode] = b
         self.card = look.card_button("Add to Favorites", "star")
         self.card.clicked.connect(self._card_clicked)
         tl.addWidget(self.card)
@@ -686,8 +698,7 @@ class MainWindow(QMainWindow):
         browse = ws == "browse"
         self.right_active = False
         self.center.setCurrentWidget(self.folder_split if browse else self.fav_page)
-        self.split_view_button.setEnabled(browse)
-        self.split_view_button.setChecked(browse and self.right_pane is not None and not self.right_pane.widget.isHidden())
+        self._mark_second()
         self.nav_host.setVisible(browse)
         self.fav_title_host.setVisible(not browse)
         self.sort_btn.setVisible(browse)
@@ -707,7 +718,64 @@ class MainWindow(QMainWindow):
             self.save_settings()
         self.active_canvas().setFocus()
 
+    # ---- the second panel: Split View (a folder of its own) or Detail View (inside the folder picked on the left)
+
+    def second_panel(self) -> str:
+        return "" if not self.side_by_side() else "detail" if self.detail_view else "split"
+
+    def _mark_second(self) -> None:
+        now = self.second_panel()
+        for mode, b in self.second_buttons.items():
+            b.setEnabled(self.workspace == "browse")
+            b.setChecked(mode == now)
+
     def set_split_view(self, enabled: bool) -> None:
+        self.set_second("split" if enabled else "")
+
+    def set_second(self, mode: str, keep: bool = False) -> None:
+        """keep: the app was just opened again, stay where the right side was."""
+        if mode != self.second_panel():
+            self.detail_view = mode == "detail"
+            self.detail_pick = ""
+            if self.right_pane is not None:
+                self.right_pane.set_root("")
+            if bool(mode) != self.side_by_side():
+                self._open_second(bool(mode))
+            if self.detail_view:
+                self._activate_pane(False)
+                self.show_pick(keep)
+        self._mark_second()
+        self.sidebar.mark()
+
+    def _picked_folder(self) -> str:
+        """The one folder that is picked on the left."""
+        keys = self.canvas.selected_keys()
+        return keys[0] if len(keys) == 1 and os.path.isdir(keys[0]) else ""
+
+    def show_pick(self, keep: bool = False) -> None:
+        pane = self.right_pane
+        if not self.detail_view or pane is None:
+            return
+        pick = self._picked_folder()
+        if not pick:
+            self._detail_timer.stop()
+            self.detail_pick = ""
+            if self.right_active:
+                self._activate_pane(False)
+            if not pane.idle:
+                pane.set_root("", idle=True)
+            return
+        if pick == self.detail_pick and not pane.idle:
+            return
+        self.detail_pick = pick
+        inside = keep and plat.inside(pane.folder, pick)
+        if not inside:
+            pane.folder, pane.back, pane.forward = pick, [], []
+        pane.set_root(pick)
+        if not inside:
+            pane.canvas.select([], notify=False)
+
+    def _open_second(self, enabled: bool) -> None:
         if enabled:
             self.browse_page.setMinimumWidth(220)
             if self.expanded:
@@ -728,7 +796,6 @@ class MainWindow(QMainWindow):
             self.browse_page.setMinimumWidth(0)
             self.right_active = False
             self.canvas.setFocus()
-        self.split_view_button.setChecked(enabled)
         self._selection_changed()
         self.sidebar.mark()
 
@@ -748,6 +815,7 @@ class MainWindow(QMainWindow):
             self._activate_pane(False)
 
     def _activate_pane(self, right: bool) -> None:
+        right = right and not (self.right_pane is not None and self.right_pane.idle)
         if self.right_active != right:
             self.right_active = right
             if right:
@@ -895,7 +963,7 @@ class MainWindow(QMainWindow):
             self.active_canvas().setFocus()
 
     def open_on_side(self, path: str) -> None:
-        if self.right_active and self.side_by_side():
+        if self.right_active and self.second_panel() == "split":
             if self.expanded:
                 self.toggle_expanded()
             self.right_pane.show(path)
@@ -903,9 +971,8 @@ class MainWindow(QMainWindow):
             self.go(path)
 
     def open_on_right(self, path: str) -> None:
-        """Opens a folder in the right pane, starting Split View if it is off."""
-        if not self.side_by_side():
-            self.set_split_view(True)
+        """Opens a folder in the right pane, in Split View."""
+        self.set_split_view(True)
         self._activate_pane(True)
         self.open_on_side(path)
 
@@ -1229,6 +1296,8 @@ class MainWindow(QMainWindow):
         self._selection_changed()
 
     def _selection_changed(self, refresh_docks: bool = True) -> None:
+        if self.detail_view and self.workspace == "browse" and self._picked_folder() != self.detail_pick:
+            self._detail_timer.start()
         paths = self.selection_paths()
         if self.workspace == "browse":
             items = [self.item_map.get(p) or make_item(p) for p in paths]
@@ -1296,7 +1365,7 @@ class MainWindow(QMainWindow):
         browse = self.workspace == "browse"
         self._fill_dock(self.dock if browse else self.fav_dock, self.canvas if browse else self.fav_canvas, browse)
         (self.fav_dock if browse else self.dock).hide()
-        if browse and self.right_pane is not None and not self.right_pane.widget.isHidden():
+        if browse and self.right_pane is not None and not self.right_pane.widget.isHidden() and not self.right_pane.idle:
             self._fill_dock(self.right_pane.dock, self.right_pane.canvas, True, right=True)
 
     def _fill_dock(self, dock: FloatingDock, canvas: ItemCanvas, browse: bool, right: bool = False) -> None:
@@ -1375,6 +1444,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e):  # noqa: N802
         super().resizeEvent(e)
+        for b in self.second_buttons.values():      # only the icons when there is little room
+            b.setText("" if self.width() < 1300 else " " + b.accessibleName())
         QTimer.singleShot(0, self._refit_strip)
 
     def _refit_strip(self) -> None:
@@ -1805,14 +1876,91 @@ class MainWindow(QMainWindow):
             self.load_folder(keep=False)
 
     def place_menu(self, path: str, pos: QPoint) -> None:
+        self.build_place_menu(path).exec(pos)
+
+    def build_place_menu(self, path: str):
         m = self._menu()
         m.addAction("Open in New Tab", lambda: self.new_tab(path))
         m.addAction("Open on the Right Side", lambda: self.open_on_right(path))
         m.addAction("Color…", lambda: self.choose_color([path]))
         if not self.is_favorite(path):
             m.addAction("Add to Favorites", lambda: self.add_favorites([path]))
+        drive = next((d for d in self.known_drives if d.path == path), None)
+        if drive is not None and eject.can(path):
+            m.addSeparator()
+            m.addAction(f"Eject “{self._amp(drive.title)}”", lambda: self.eject_drive(drive))
         self._add_properties(m, [path])
-        m.exec(pos)
+        return m
+
+    def eject_drive(self, drive) -> None:
+        """Lets go of everything on the drive, then ejects it safely; goes back when that did not work."""
+        root = drive.path
+        if self.ejecting:
+            return
+        if any(c.job.phase in ("counting", "copying") and any(plat.inside(p, root) for p in [c.job.dest, *c.job.sources]) for c in self.copies.cards):
+            self.say(f"“{drive.title}” is still copying. Eject it when the copy is finished.", bad=True)
+            return
+        self.ejecting = drive.title
+        left = self.current_folder if plat.inside(self.current_folder, root) else ""
+        right = self.right_pane.folder if self.right_pane is not None and plat.inside(self.right_pane.folder, root) else ""
+        if self.expanded:
+            self.toggle_expanded()
+        if any(plat.inside(p, root) for p in self.fav_canvas.selected_keys()):
+            self.fav_canvas.select([])
+        if left:
+            self.tab.folder = HOME
+            self.load_folder()
+        if right:
+            self.right_pane.folder = HOME
+            self.right_pane.reload(keep=False)
+        self._selection_changed()               # the preview lets go of its file
+        self.status(f"Ejecting “{drive.title}”…")
+        self.busy(True)
+
+        def done(why):
+            self.busy(False)
+            self.ejecting = ""
+            if isinstance(why, Exception):
+                why = str(why)
+            if not why:
+                now = [d for d in self.known_drives if d.path != root]
+                if len(now) != len(self.known_drives):
+                    self.drives_changed(now)
+                    self.drive_watch.seen(now)
+                self.say(f"“{drive.title}” is ejected. You can take it out now.")
+                return
+            if left and self.current_folder == HOME:
+                self.tab.folder = left
+                self.load_folder()
+            if right and self.right_pane.folder == HOME:
+                self.right_pane.folder = right
+                self.right_pane.reload(keep=False)
+            self.say(f"“{drive.title}” is not ejected: {why}. Close it, then eject again." if "open" in why else f"“{drive.title}” is not ejected: {why}", bad=True)
+        self.bg.run(eject.eject, root, done=done)
+
+    def say(self, text: str, bad: bool = False) -> None:
+        """A clear message near the bottom of the window for a few seconds, also in the status line."""
+        self.status(text)
+        old = getattr(self, "toast", None)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        t = self.toast = QLabel(text, self)
+        t.setTextFormat(Qt.TextFormat.PlainText)
+        t.setFont(look.ui(13))
+        t.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        t.setStyleSheet("background: rgba(42, 42, 42, 242); color: #ffffff; border: 1px solid rgba(255, 255, 255, 30); border-radius: 18px; padding: 9px 18px;")
+        t.adjustSize()
+        t.move((self.width() - t.width()) // 2, self.height() - t.height() - 100)
+        t.show()
+        t.raise_()
+
+        def away():
+            if self.toast is t:
+                self.toast = None
+                t.hide()
+                t.deleteLater()
+        QTimer.singleShot(8000 if bad else 5000, t, away)
 
     def tab_menu(self, i: int, pos: QPoint) -> None:
         m = self._menu()

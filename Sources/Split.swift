@@ -20,13 +20,10 @@ extension AppModel {
     }
 
     func toggleSplit() {
-        if let host { host.toggleSplit(); return }
-        if splitView && workspace == .browse {
-            splitView = false
-            paneActive = false
-            pane?.selection = []
-            return
-        }
+        setSecond(secondPanel == .off ? .split : .off)
+    }
+
+    func openSecond() {
         if workspace != .browse { setWorkspace(.browse) }
         previewExpanded = false
         if pane == nil {
@@ -45,14 +42,14 @@ extension AppModel {
     /// Which side the sidebar, the preview and the keys work on.
     func useSide(right: Bool) {
         let h = host ?? self
-        guard h.sideBySide, h.paneActive != right else { return }
+        guard h.sideBySide, h.paneActive != right, !(right && h.pane?.detailIdle == true) else { return }
         h.paneActive = right
     }
 
     /// Opens a folder in the right pane, starting Split View if it is off.
     func openOnRight(_ url: URL) {
         let h = host ?? self
-        if !h.sideBySide { h.toggleSplit() }
+        h.setSecond(.split)
         h.pane?.go(to: url)
         h.paneActive = true
     }
@@ -93,7 +90,7 @@ extension AppModel {
     func mouseDown(at p: CGPoint) {
         if fullPathShown && !frames.path.contains(p) { fullPathShown = false }
         guard splitView, workspace == .browse, !previewExpanded, dialog == nil, active.dialog == nil, openMenu == nil else { return }
-        if frames.right.contains(p) { if !paneActive { paneActive = true } }
+        if frames.right.contains(p) { if !paneActive && pane?.detailIdle != true { paneActive = true } }
         else if frames.left.contains(p) { if paneActive { paneActive = false } }
     }
 }
@@ -154,28 +151,43 @@ struct RightPanel: View {
     @FocusState private var typing: Bool
 
     var body: some View {
+        if m.detailIdle {
+            DetailHint().overlay(alignment: .topTrailing) {
+                QuietButton(title: "", icon: "xmark", inset: true, compact: true) { m.setSecond(.off) }.help("Close Detail View").padding(.top, 14).padding(.trailing, 12)
+            }
+            .nourPanel()
+        } else { folder }
+    }
+
+    private var folder: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(FileManager.default.displayName(atPath: m.currentFolder.path))
                     .font(NFont.headline(24)).foregroundStyle(m.p.text).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if m.isLoading { ProgressView().controlSize(.small) }
-                QuietButton(title: "", icon: "xmark", inset: true, compact: true) { m.toggleSplit() }.help("Close Split View")
+                QuietButton(title: "", icon: "xmark", inset: true, compact: true) { m.setSecond(.off) }.help(m.detailRoot == nil ? "Close Split View" : "Close Detail View")
             }
             .padding(.leading, 18).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 4)
             HStack(spacing: 5) {
                 QuietButton(title: "", icon: "chevron.left", compact: true, enabled: !m.back.isEmpty) { m.goBack() }.help("Back")
                 QuietButton(title: "", icon: "chevron.right", compact: true, enabled: !m.forward.isEmpty) { m.goForward() }.help("Forward")
                 QuietButton(title: "", icon: "arrow.up", compact: true, enabled: m.canGoUp) { m.goUp() }.help("Enclosing folder")
-                TextField("", text: $address)
-                    .textFieldStyle(.plain).font(NFont.ui(12)).foregroundStyle(m.p.text).focused($typing)
-                    .onSubmit(open)
-                    .onExitCommand { address = m.currentFolder.path; m.endEditing() }
-                    .padding(.horizontal, 9).frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: m.p.r(9)).fill(m.p.surface))
-                    .overlay(RoundedRectangle(cornerRadius: m.p.r(9)).strokeBorder(typing ? m.p.accentBorder : m.p.border, lineWidth: 1.2))
-                    .help(m.currentFolder.path + "\nType a folder path and press Return")
-                QuietButton(title: "", icon: "folder", compact: true) { choose() }.help("Choose a folder for this side")
+                if m.detailRoot != nil {
+                    Text(m.detailTrail).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1).truncationMode(.head)
+                        .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .help(m.currentFolder.path)
+                } else {
+                    TextField("", text: $address)
+                        .textFieldStyle(.plain).font(NFont.ui(12)).foregroundStyle(m.p.text).focused($typing)
+                        .onSubmit(open)
+                        .onExitCommand { address = m.currentFolder.path; m.endEditing() }
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: m.p.r(9)).fill(m.p.surface))
+                        .overlay(RoundedRectangle(cornerRadius: m.p.r(9)).strokeBorder(typing ? m.p.accentBorder : m.p.border, lineWidth: 1.2))
+                        .help(m.currentFolder.path + "\nType a folder path and press Return")
+                    QuietButton(title: "", icon: "folder", compact: true) { choose() }.help("Choose a folder for this side")
+                }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             Hairline()

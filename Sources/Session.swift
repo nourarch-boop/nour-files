@@ -17,6 +17,7 @@ struct Session: Codable, Equatable {
     var tabs: [Place] = []
     var tab = 0
     var split = false
+    var detail: Bool?                     // the second panel is Detail View
     var right: Place?
     var rightActive = false
     var rightIconSize: Double?
@@ -53,6 +54,7 @@ extension AppModel {
         s.tab = tabs.firstIndex { $0.id == activeTab } ?? 0
         if let pane, splitView {
             s.split = true
+            s.detail = detailView
             s.right = pane.place
             s.rightActive = paneActive
             s.rightIconSize = pane.settings.iconSize
@@ -117,6 +119,12 @@ extension AppModel {
             if let v = s.rightListSize { p.settings.listSize = v }
             pane = p
             splitView = true
+            if s.detail == true {
+                detailView = true
+                detailKeep = active.selection.count == 1
+                pane?.detailRoot = detailKeep ? URL(fileURLWithPath: active.selection[0]).standardizedFileURL : nil
+                pane?.detailIdle = !detailKeep
+            }
             // the search box has the focus for a moment while the window opens, and that chooses the left side
             if s.rightActive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.paneActive = true } }
         }
