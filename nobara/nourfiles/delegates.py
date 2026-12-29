@@ -99,6 +99,13 @@ class BrowseDelegate:
     def __init__(self, ctx):
         self.ctx = ctx
 
+    def name_rect(self, r: QRectF, e: Entry, mode: str) -> QRectF:
+        """Where the name is (for a click on it, and for typing a new one)."""
+        if mode == "icons":
+            return QRectF(r.left() + 8, r.top() + 10 + r.width() * 0.60 + 6, r.width() - 16, 24)
+        c = self._columns(r)["name"]
+        return QRectF(c.left(), r.top() + 2, c.width(), 26) if e.sub else c
+
     # tiles
     def tile_height(self, w: float) -> float:
         return 10 + w * 0.60 + 8 + 34 + 16 + 8

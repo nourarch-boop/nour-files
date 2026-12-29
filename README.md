@@ -53,6 +53,18 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
 - **Drives** (USB sticks, disks, network drives) appear in the sidebar when connected and go when removed, by themselves;
   a side that was on a removed drive goes Home. Mac: `Sources/Drives.swift`; Nobara / Windows: `drivewatch.py` (looks
   every 2 seconds in the background).
+- **Properties…** (red, last in every right-click menu; ⌘I, Alt+Return on Nobara and Windows): one window for one item or for
+  everything selected, added up together and never twice: size, space on the drive, files and folders, what takes the space by
+  kind, dates, details of photos and PDFs, access, drive, largest files. Counts live in the background; cloud-only files are
+  counted, never downloaded. `Sources/Properties.swift`, `nobara/nourfiles/properties.py`.
+- **Copy window**: paste, ⌥ / Ctrl + drag and drags to another drive show the percentage, speed and time left, and it goes away
+  by itself. It stays only when something could not be copied. Stop removes just the half-copied item.
+  `Sources/Copying.swift`, `nobara/nourfiles/copying.py`.
+- **Click, wait, click again** on a name renames it in the list (Return keeps, Esc cancels); a quick double-click still opens.
+  `Sources/InlineRename.swift`, `canvas.py`.
+- **Reopen where you left off**: page, tabs with their Back history, Split View and the side in use, selection, search, enlarged
+  preview, full screen. Kept in session.json; not used when a folder is given on the command line. `Sources/Session.swift`,
+  `session.py`. Test switches on the Mac: `--feature-test`, `--session-test`.
 - **Backspace** goes one step back on the side in use (all versions): the last folder, out of search results, or from the
   Favorites page to the folder. While a name is being typed it removes a letter. Holding it goes back once.
 - **Folder artwork** (`Sources/FolderArt.swift`): as on Nobara / Windows. Counting never downloads cloud-only files.

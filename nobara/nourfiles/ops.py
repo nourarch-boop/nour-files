@@ -17,7 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QFile, QMimeData, QObject, QRunnable, QThreadPool, QUrl, Signal
 
 from . import plat
-from .items import ext_of, is_inside, same_device
+from .items import ext_of, is_inside
 
 JUNK = {".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX", "._.DS_Store"}
 
@@ -88,31 +88,7 @@ class Background(QObject):
         self.pool.waitForDone(ms)
 
 
-# ---------------------------------------------------------------- move / copy
-
-def transfer(sources: list[str], dest: str, mode: str = "auto") -> dict:
-    """mode: move | copy | auto (same drive = move, other drive = copy, like the Mac's Finder rule)."""
-    moved, copied, failed = [], [], []
-    for src in sources:
-        target = unique_path(dest, os.path.basename(src.rstrip("/")))
-        try:
-            same = same_device(os.path.dirname(src) or "/", dest)
-            if mode == "move" or (mode == "auto" and same):
-                if same:
-                    os.rename(src, target)
-                else:
-                    shutil.move(src, target)
-                moved.append((src, target))
-            else:
-                if os.path.isdir(src) and not os.path.islink(src):
-                    shutil.copytree(src, target, symlinks=True)
-                else:
-                    shutil.copy2(src, target, follow_symlinks=False)
-                copied.append(target)
-        except OSError as exc:
-            failed.append(f"{os.path.basename(src)}: {exc.strerror or exc}")
-    return {"moved": moved, "copied": copied, "failed": failed, "dest": dest}
-
+# ---------------------------------------------------------------- move / copy (the work itself is in copying.py)
 
 def check_targets(sources: list[str], dest: str) -> tuple[list[str], str]:
     """Drop the sources that can't go into dest; return (valid, reason when none are valid)."""

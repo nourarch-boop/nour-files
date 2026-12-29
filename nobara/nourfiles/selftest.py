@@ -1043,6 +1043,164 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win.set_split_view(False)
     win.go(F)
 
+    # --- Properties, one item and several together
+    from . import copying as copying_mod, properties as prop_mod
+    P = files / "Tower A"
+    (P / "Drawings" / "Empty").mkdir(parents=True)
+    (P / "Drawings" / "plan.dwg").write_bytes(os.urandom(700_000))
+    (P / "render.png").write_bytes(b"x" * 300_000)
+    (P / "notes.txt").write_text("hello")
+    (P / ".hidden").write_text("1")
+    d = prop_mod.PropertiesDialog(win, [S(P)])
+    d.show()
+    ok = wait_until(lambda: d.facts.scan.done and d.facts.details_done, 8000)
+    s1 = d.facts.scan
+    check(ok and (s1.files, s1.folders, s1.size, s1.empty) == (4, 2, 1_000_006, 1), f"Properties adds up a folder: {s1.files} files, {s1.size:,} bytes")
+    wait(400)
+    shot("30 properties of a folder.png", d)
+    d.accept()
+    three = [S(P / "Drawings"), S(P / "render.png"), S(P / "Drawings" / "plan.dwg")]
+    d = prop_mod.PropertiesDialog(win, three)
+    d.show()
+    ok = wait_until(lambda: d.facts.scan.done, 8000)
+    s1 = d.facts.scan
+    check(ok and (s1.files, s1.size) == (2, 1_000_000), "Several items are added up together, nothing twice")
+    wait(400)
+    shot("31 properties of several.png", d)
+    check("BY KIND" in d.facts.text() and "Drawings" in d.facts.text(), "Copy as Text has everything")
+    d.accept()
+    d = prop_mod.PropertiesDialog(win, [f"{F}/R40 render.jpg"])
+    d.show()
+    wait_until(lambda: d.facts.scan.done and d.facts.details_done, 8000)
+    wait(500)
+    check(any(a == "Dimensions" for a, _ in d.facts.details), "A photo shows its dimensions")
+    shot("32 properties of a photo.png", d)
+    d.accept()
+    m = win.build_item_menu([f"{F}/R40 render.jpg"])
+    last = m.actions()[-1]
+    m.adjustSize()
+    img = m.grab().toImage()
+    r = m.actionGeometry(last)
+    k = img.devicePixelRatio()
+    reds = sum(1 for x in range(int(r.left() * k), int(r.right() * k)) for y in range(int(r.top() * k), int(r.bottom() * k))
+               if (c := img.pixelColor(x, y)).red() > 150 and c.green() < 110 and c.blue() < 110)
+    check(last.text() == "Properties…" and reds > 40, f"Properties… is last in the right-click menu and red ({reds} red dots)")
+    shot("33 right-click menu.png", m)
+
+    # --- copying with a percentage
+    big, there = files / "Big copy", files / "Copies"
+    big.mkdir()
+    there.mkdir()
+    for i in range(6):
+        (big / f"film {i}.mp4").write_bytes(os.urandom(5_000_000))
+    os.utime(big / "film 0.mp4", (1_700_000_000, 1_700_000_000))
+    copying_mod.SLOW = 0.12
+    seen = []
+    win.transfer([S(big)], S(there), "copy")
+
+    def step():
+        if win.copies.cards:
+            seen.append(win.copies.cards[0].job.percent())
+        return bool(seen) and seen[-1] > 40
+    wait_until(step, 8000, 20)
+    shot("34 copying.png")
+    wait_until(lambda: (step(), not win.copies.cards)[1], 15000, 20)
+    check(len(set(seen)) > 4 and seen == sorted(seen) and seen[-1] == 100 and not win.copies.cards, f"Copying shows the percentage up to 100 and goes away by itself ({len(set(seen))} steps)")
+    same = all((big / f.name).read_bytes() == f.read_bytes() for f in (there / "Big copy").iterdir())
+    check(same and int((there / "Big copy" / "film 0.mp4").stat().st_mtime) == 1_700_000_000, "The copy is identical and keeps its dates")
+    win.transfer([S(big)], S(there), "copy")
+    wait_until(lambda: win.copies.cards and win.copies.cards[0].job.bytes > 0, 5000, 20)
+    win.copies.cards[0].button.click()
+    wait_until(lambda: not win.copies.cards, 8000)
+    check(not (there / "Big copy 2").exists() and (there / "Big copy").exists() and "Stopped" in win.status_label.text(), "Stop removes only the half copy")
+    real_same = copying_mod.same_device
+    try:                                   # a folder that plays the USB stick
+        copying_mod.same_device = lambda a, b: False
+        win.transfer([S(big)], S(there), "move")
+        wait_until(lambda: not win.copies.cards, 15000)
+        check(not big.exists() and len(list((there / "Big copy 2").iterdir())) == 6, "Cut and paste to another drive copies first, then removes the old ones")
+    finally:
+        copying_mod.same_device = real_same
+        copying_mod.SLOW = 0.0
+
+    # --- click, wait, click again: rename in the list
+    from PySide6.QtTest import QTest
+    for view in ("list", "icons"):
+        win.set_view(view)
+        win.go(S(P))
+        win.activateWindow()
+        win.canvas.setFocus()
+        wait(600)
+        old = S(P / ("notes.txt" if view == "list" else "notes of list.txt"))
+        spot = win.canvas._name_rect(old)
+        spot = (spot.center() if view == "icons" else QPointF(spot.left() + 12, spot.center().y())).toPoint()
+
+        def tap():
+            QTest.mouseClick(win.canvas.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, spot)
+        tap()
+        wait(QApplication.doubleClickInterval() + 200)
+        check(win.canvas.editor is None and win.selection_paths() == [old], f"{view}: one click only selects")
+        tap()
+        ok = wait_until(lambda: win.canvas.editor is not None, 2000)
+        check(ok and win.canvas.editor.selectedText() == Path(old).stem, f"{view}: a second click after a pause opens the name")
+        shot(f"35 rename in the {view}.png")
+        QTest.keyClicks(win.canvas.editor, "wrong")
+        QTest.keyClick(win.canvas.editor, Qt.Key.Key_Escape)
+        check(win.canvas.editor is None and os.path.exists(old), "Esc keeps the old name")
+        wait(600)
+        tap()
+        wait_until(lambda: win.canvas.editor is not None, 2000)
+        QTest.keyClicks(win.canvas.editor, f"notes of {view}")
+        QTest.keyClick(win.canvas.editor, Qt.Key.Key_Return)
+        new = S(P / f"notes of {view}.txt")
+        check(win.canvas.editor is None and os.path.exists(new) and not os.path.exists(old) and win.selection_paths() == [new], "Return keeps the new name")
+    win.go(F)
+
+    # --- close and open again: everything is where it was
+    def reopen(w):
+        w.close()
+        w.deleteLater()
+        new = MainWindow(Store(data), parse(["--data-dir", str(data), "--private-clipboard", "--no-welcome"]))
+        new.show()
+        wait(900)
+        return new
+    win.new_tab(S(P))
+    win.go(S(P / "Drawings"))
+    win.set_split_view(True)
+    win.right_pane.go(F)
+    win.right_pane.canvas.select([f"{F}/R40 render.jpg"])
+    win.canvas.select([S(P / "Drawings" / "plan.dwg")])
+    win.right_pane.canvas.setFocus()
+    win._activate_pane(True)
+    n_tabs = len(win.tabs)
+    win = reopen(win)
+    r = win.right_pane
+    check(win.workspace == "browse" and len(win.tabs) == n_tabs and win.current_folder == S(P / "Drawings"), "Reopened: the same tabs and the same folder")
+    check(win.side_by_side() and r.folder == F and win.right_active, "…Split View with the right folder, and the right side still in use")
+    check(win.canvas.selected_keys() == [S(P / "Drawings" / "plan.dwg")] and r.canvas.selected_keys() == [f"{F}/R40 render.jpg"], "…and the selection on both sides")
+    seen = r.canvas._name_rect(f"{F}/R40 render.jpg")
+    bottom = r.widget.height() - r.dock.geometry().bottom()
+    check(0 < seen.center().y() < r.canvas.viewport().height() and 0 <= bottom < 40, "…scrolled to it, with the toolbar at the bottom")
+    shot("36 reopened.png")
+    win._activate_pane(False)
+    win.go_back()
+    check(win.current_folder == S(P), "…and Back still knows the way")
+    win.set_split_view(False)
+    win.search_field.setText("plan")
+    wait_until(lambda: win.search_active() and not win.search_running, 5000)
+    win = reopen(win)
+    check(win.search_field.text() == "plan" and win.search_active() and not win.side_by_side(), "A search is still there, and Split View stays off when it was off")
+    win.search_field.clear()
+    win.set_workspace("favorites")
+    win = reopen(win)
+    check(win.workspace == "favorites", "The Favorites page opens again when you left from there")
+    win.set_workspace("browse")
+    win.go(S(P / "Drawings" / "Empty"))
+    win.close()
+    shutil.rmtree(P)
+    win = reopen(win)
+    check(win.current_folder == F, "A folder that is gone meanwhile: the nearest one opens")
+
     # --- Photoshop Style
     win.canvas.select([f"{F}/R40 render.jpg"])
     win.set_theme("photoshop")

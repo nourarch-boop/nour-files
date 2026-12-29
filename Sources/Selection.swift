@@ -106,6 +106,7 @@ struct BackgroundMenu: View {
             }
             Button("Open in Finder") { m.revealInFinder([]) }
             Button("Copy Path") { m.copyPaths([]) }
+            PropertiesMenuItem(urls: [m.currentFolder])
         case .favorites:
             Button("Add Folder…") { m.chooseFoldersToFavorite() }
             Button("Select All") { m.selectAll() }

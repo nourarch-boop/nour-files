@@ -96,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             backing: .buffered, defer: false)
         window.model = model
         model.window = window
+        model.restoreSession()
+        let keep = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.model.keepSession() }
+        keep.tolerance = 1
+        RunLoop.main.add(keep, forMode: .common)
         window.title = "Nour Files"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -120,6 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         UserDefaults.standard.set(false, forKey: "NSFullScreenMenuItemEverywhere")   // we add our own menu item
         buildMenu()
+        PropertiesMenu.install()
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            self?.model.cameHere = Date()
+        }
         installKeyMonitor()
         NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
             self?.model.fullScreen = true
@@ -172,6 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if o.splitTest { runSplitTest() }
+        if o.featureTest { runFeatureTest() }
+        if let step = o.sessionTest { runSessionTest(step) }
         if o.mediaTest {   // muted: play the selected clip with auto-play on; the next ones must follow by themselves
             MediaPlayer.muted = true
             MediaPlayer.autoplay = true
@@ -486,7 +496,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.keepSession()
         model.store.save(model.settings)     // keep the last few changes (they are saved with a short delay)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.stillCopying, !model.options.testWindow else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "Files are still being copied"
+        a.informativeText = "If you quit now, the copy stops and the item being copied is left incomplete."
+        a.addButton(withTitle: "Keep Copying")
+        a.addButton(withTitle: "Quit Anyway")
+        return a.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -501,7 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self.map { $0.keyDown(e) } ?? e }
     }
 
-    private func clicked(_ e: NSEvent) {
+    func clicked(_ e: NSEvent) {
         if e.window === window, let v = window.contentView {
             let at = CGPoint(x: e.locationInWindow.x, y: v.bounds.height - e.locationInWindow.y)
             self.model.mouseDown(at: at)
@@ -519,7 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Every key in the main window comes through here first; nil = handled.
-    private func keyDown(_ e: NSEvent) -> NSEvent? {
+    func keyDown(_ e: NSEvent) -> NSEvent? {
         guard let main = model, e.window === self.window else { return e }
         let m = main.active       // Split View: the keys work on the side you clicked last
         let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -535,6 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let editing = (self.window.firstResponder as? NSTextView)?.isEditable == true     // typing in a text box
         if editing {
+            if m.renaming != nil { return e }                        // a name in the list: the field has every key
             // Down arrow or Return in the search field moves into the results.
             if (e.keyCode == 125 || e.keyCode == 36) && m.isSearchActive && flags.isDisjoint(with: [.command, .option, .control]) {
                 self.window.makeFirstResponder(self.window.contentView)
@@ -629,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileMenu.addItem(item("Open", "o", enabled: { !m.selection.isEmpty }) { m.openSelection() })
         fileMenu.addItem(item("Open With…", "o", [.command, .option], enabled: { m.orderedSelection.contains { !m.isDirectory($0) } }) {
             m.dialog = .openWith(m.orderedSelection.filter { !m.isDirectory($0) }) })
+        fileMenu.addItem(item("Properties…", "i") { m.dialog = .properties(m.orderedSelection.isEmpty ? [m.currentFolder] : m.orderedSelection) })
         fileMenu.addItem(item("Quick Look", "y", enabled: { !m.selection.isEmpty }) { m.quickLook() })
         fileMenu.addItem(item("Unzip", "u", [.command, .option], enabled: { m.orderedSelection.contains(where: Unzipper.canUnzip) }) {
             m.unzip(m.orderedSelection) })

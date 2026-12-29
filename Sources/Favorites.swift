@@ -238,6 +238,7 @@ struct FavoriteMenu: View {
         Button("Reveal in Finder") { m.revealInFinder(targets) }
         Divider()
         Button("Remove from Favorites") { m.removeFavorites(targets) }
+        PropertiesMenuItem(urls: targets)
     }
 }
 

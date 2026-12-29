@@ -47,6 +47,7 @@ struct SidebarPanel: View {
                             Button("Move Down") { m.moveFavorite(f.url, by: 1) }
                             Divider()
                             Button("Remove from Favorites") { m.removeFavorites([f.url]) }
+                            PropertiesMenuItem(urls: [f.url])
                         }
                     }
 
@@ -62,6 +63,7 @@ struct SidebarPanel: View {
                             Button("Open in New Tab") { m.newTab(at: place.url) }
                             Button("Open on the Right Side") { m.openOnRight(place.url) }
                             Button("Color…") { m.dialog = .folderColor([place.url]) }
+                            PropertiesMenuItem(urls: [place.url])
                         }
                     }
                     TrashRow()
@@ -75,6 +77,7 @@ struct SidebarPanel: View {
                             .contextMenu {
                                 Button("Open in New Tab") { m.newTab(at: v.url) }
                                 Button("Open on the Right Side") { m.openOnRight(v.url) }
+                                PropertiesMenuItem(urls: [v.url])
                             }
                             .id("drive:" + v.id)
                         }

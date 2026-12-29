@@ -69,6 +69,7 @@ struct RootView: View {
                 }
             }
         }
+        .overlay { CopyLayer() }
         .overlay { DialogHost().environmentObject(m.active) }
         .environment(\.colorScheme, m.p.dark ? .dark : .light)
     }

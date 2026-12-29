@@ -13,7 +13,7 @@ struct DialogHost: View {
                 Color.black.opacity(m.p.dark ? 0.35 : 0.14).ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { }
-                DialogCard(kind: d).id(dialogID(d))
+                if case .properties(let u) = d { PropertiesCard(urls: u).id(u) } else { DialogCard(kind: d).id(dialogID(d)) }
             }
             .transition(.opacity)
         }
@@ -27,6 +27,7 @@ struct DialogHost: View {
         case .newFolder: return "new"
         case .rename(let u): return "rename" + u.path
         case .renameSeries: return "series"
+        case .properties: return "properties"
         case .welcome: return "welcome"
         case .about: return "about"
         }
@@ -126,6 +127,7 @@ struct DialogCard: View {
         case .newFolder: return "Nour Files  /  New folder"
         case .rename: return "Nour Files  /  Rename"
         case .renameSeries: return "Nour Files  /  Rename in a series"
+        case .properties: return ""      // PropertiesCard
         case .welcome: return "Nour Files  /  Welcome"
         case .about: return "Nour Files  /  About"
         }
@@ -133,6 +135,7 @@ struct DialogCard: View {
 
     private var headline: String {
         switch kind {
+        case .properties: return ""
         case .openWith(let u): return u.count == 1 ? "Open “\(u[0].lastPathComponent)” with…" : "Open \(u.count) files with…"
         case .folderColor(let u): return u.count == 1 ? "A color for “\(u[0].lastPathComponent)”." : "A color for \(u.count) folders."
         case .combinePDF(let u): return "One PDF from \(u.count) file\(u.count == 1 ? "" : "s")."
@@ -148,6 +151,7 @@ struct DialogCard: View {
 
     @ViewBuilder private var content: some View {
         switch kind {
+        case .properties: EmptyView()
         case .openWith(let urls):
             let ext = urls.first?.pathExtension.lowercased() ?? ""
             VStack(alignment: .leading, spacing: 10) {
@@ -364,6 +368,7 @@ struct DialogCard: View {
 
     private var cardTitle: String {
         switch kind {
+        case .properties: return ""
         case .openWith: return "Open"
         case .folderColor: return "Apply color"
         case .combinePDF: return "Create PDF"
@@ -377,6 +382,7 @@ struct DialogCard: View {
 
     private var cardIcon: String {
         switch kind {
+        case .properties: return ""
         case .openWith: return "arrow.up.forward.app"
         case .folderColor: return "paintpalette"
         case .combinePDF: return "doc.richtext"
@@ -407,6 +413,7 @@ struct DialogCard: View {
 
     private func performMain() {
         switch kind {
+        case .properties: break
         case .openWith(let urls):
             guard let app = owApp else { return }
             m.dialog = nil

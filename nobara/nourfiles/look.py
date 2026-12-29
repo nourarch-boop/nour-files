@@ -503,9 +503,34 @@ class Segmented(QFrame):
             self.on_change(key)
 
 
+class NourMenu(QMenu):
+    """A menu whose actions with the property "danger" are written in red (Properties…)."""
+
+    def paintEvent(self, ev):  # noqa: N802
+        super().paintEvent(ev)
+        red = [a for a in self.actions() if a.property("danger")]
+        if not red:
+            return
+        q = QPainter(self)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for a in red:
+            r = QRectF(self.actionGeometry(a))
+            on = a is self.activeAction()
+            q.setPen(Qt.PenStyle.NoPen)
+            q.setBrush(p.surface)
+            q.drawRect(r)
+            if on:
+                q.setBrush(p.danger)
+                q.drawRoundedRect(r, p.r(7), p.r(7))
+            q.setPen(QColor("#ffffff") if on else p.danger)
+            q.setFont(ui(13, SEMI))
+            q.drawText(r.adjusted(12, 0, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, a.text())
+        q.end()
+
+
 def nour_menu(parent: QWidget | None = None) -> QMenu:
     """A menu in the Nour look (rounded white card)."""
-    m = QMenu(parent)
+    m = NourMenu(parent)
     m.setWindowFlags(m.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
     m.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
     m.setFont(ui(13))
