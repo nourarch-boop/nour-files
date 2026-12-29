@@ -19,7 +19,7 @@ from .preview import PreviewPanel
 from .search import Searcher, computer_roots
 from .sidebar import SidebarPanel
 from .splitpane import SplitPane
-from .store import Favorite, Store
+from .store import DEFAULTS, Favorite, Store
 from .thumbs import shared as shared_thumbs
 from .topbar import Breadcrumbs, TabStrip
 from .guide import Guide
@@ -264,7 +264,8 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.app_title)
         bl.addWidget(look.Pill(f"Files {VERSION}"))
         bl.addSpacing(6)
-        bl.addWidget(look.hairline(vertical=True))
+        self.bar_line = look.hairline(vertical=True)
+        bl.addWidget(self.bar_line)
         bl.addSpacing(6)
         self.nav_host = QWidget()
         nl = QHBoxLayout(self.nav_host)
@@ -283,6 +284,9 @@ class MainWindow(QMainWindow):
         self.crumbs = Breadcrumbs(self)
         nl.addWidget(self.crumbs, 1)
         bl.addWidget(self.nav_host, 1)
+        self.bar_space = QWidget()        # two panels: each has its own Back, Forward, Up and path
+        self.bar_space.hide()
+        bl.addWidget(self.bar_space, 1)
         self.fav_title_host = QWidget()
         fl = QHBoxLayout(self.fav_title_host)
         fl.setContentsMargins(0, 0, 0, 0)
@@ -394,18 +398,24 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.folder_title = FolderTitle("")
         self.folder_title.setFont(look.serif(24))
-        self.folder_title.clicked.connect(lambda: None if self.search_active() else self.crumbs.show_full_path())
+        self.folder_title.clicked.connect(lambda: None if self.search_active() or self.side_by_side() else self.crumbs.show_full_path())
         self.folder_path = look.MutedLabel("", 12)
         self.folder_path.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.folder_path.setMinimumWidth(40)
         row.addWidget(self.folder_title)
         row.addStretch(1)
         row.addWidget(self.folder_path, 1)
+        self.chip_scroll = look.SideScroll()        # two panels: the kinds sit in the title row
+        self.chip_scroll.hide()
+        row.addWidget(self.chip_scroll, 3)
         head.addLayout(row)
+        self.head, self.title_row = head, row
         self.chips_host = QWidget()
         self.chips = look.FlowLayout(self.chips_host, 6)
         head.addWidget(self.chips_host)
         lay.addLayout(head)
+        self.left_nav = self._build_left_nav()
+        lay.addWidget(self.left_nav)
         lay.addWidget(look.hairline())
         self.ctx = _Context(self)
         self.canvas = ItemCanvas(BrowseDelegate(self.ctx))
@@ -418,6 +428,65 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.canvas, 1)
         self.dock = FloatingDock(page)   # floats over the bottom of the list, one row, with the size slider
         return page
+
+    def _build_left_nav(self) -> QWidget:
+        """Two panels: Back, Forward, Up and the path inside the left one, as on the right (splitpane.py)."""
+        host = QWidget()
+        h = QHBoxLayout(host)
+        h.setContentsMargins(10, 8, 10, 8)
+        self.left_buttons = []
+        for icon_name, label, callback in (("chevron-left", "Back in left pane", self.go_back), ("chevron-right", "Forward in left pane", self.go_forward),
+                                           ("arrow-up", "Enclosing folder in left pane", self.go_up)):
+            b = look.nav_button(icon_name, label)
+            b.setAccessibleName(label)
+            b.clicked.connect(callback)
+            h.addWidget(b)
+            self.left_buttons.append(b)
+        self.left_address = QLineEdit()
+        self.left_address.setAccessibleName("Left pane folder path")
+        self.left_address.returnPressed.connect(self._open_left_address)
+        h.addWidget(self.left_address, 1)
+        choose = look.nav_button("folder-open", "Choose a folder for the left pane")
+        choose.setAccessibleName(choose.toolTip())
+        choose.clicked.connect(self._choose_left_folder)
+        h.addWidget(choose)
+        host.hide()
+        return host
+
+    def _open_left_address(self) -> None:
+        path = os.path.expanduser(self.left_address.text().strip())
+        if path:
+            path = plat.norm(os.path.abspath(os.path.join(self.current_folder, path)))
+            if os.path.isdir(path):
+                self.go(path)
+            else:
+                self.status(f"Folder not found: {plat.native(path)}")
+            self.canvas.setFocus()
+
+    def _choose_left_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Choose Left Pane Folder", self.current_folder)
+        if folder:
+            self.go(plat.norm(folder))
+
+    def _place_nav(self) -> None:
+        """One panel: Back … path in the top bar. Two: in each panel, and the kinds move up to the title row."""
+        browse, two = self.workspace == "browse", self.side_by_side()
+        self.nav_host.setVisible(browse and not two)
+        self.bar_space.setVisible(two)
+        self.bar_line.setVisible(not two)
+        self.left_nav.setVisible(two)
+        up = two and not self.search_active()
+        if up != self.chip_scroll.holds(self.chips_host):
+            if up:
+                self.chip_scroll.hold(self.chips_host)
+            else:
+                self.chip_scroll.release()
+                self.head.addWidget(self.chips_host)
+                self.chips_host.show()
+        self.chip_scroll.setVisible(up)
+        self.folder_path.setVisible(not up)
+        self.head.setContentsMargins(*((18, 12, 12, 0) if two else (18, 14, 16, 10)))
+        self.title_row.setStretch(1, 0 if up else 1)
 
     def _build_favorites(self) -> QFrame:
         page = look.panel()
@@ -699,7 +768,7 @@ class MainWindow(QMainWindow):
         self.right_active = False
         self.center.setCurrentWidget(self.folder_split if browse else self.fav_page)
         self._mark_second()
-        self.nav_host.setVisible(browse)
+        self._place_nav()
         self.fav_title_host.setVisible(not browse)
         self.sort_btn.setVisible(browse)
         self.group_btn.setVisible(browse)
@@ -728,6 +797,7 @@ class MainWindow(QMainWindow):
         for mode, b in self.second_buttons.items():
             b.setEnabled(self.workspace == "browse")
             b.setChecked(mode == now)
+        self._place_nav()
 
     def set_split_view(self, enabled: bool) -> None:
         self.set_second("split" if enabled else "")
@@ -1051,6 +1121,10 @@ class MainWindow(QMainWindow):
         self.back_btn.setEnabled(bool(self.tab.back))
         self.fwd_btn.setEnabled(bool(self.tab.forward))
         self.up_btn.setEnabled(not plat.is_root(folder))
+        for mine, bar in zip(self.left_buttons, (self.back_btn, self.fwd_btn, self.up_btn)):
+            mine.setEnabled(bar.isEnabled())
+        self.left_address.setText(plat.native(folder))
+        self.left_address.setToolTip(plat.native(folder) + "\nType a folder path and press Enter")
         self.setWindowTitle(f"{self.folder_name(folder)} — {APP_NAME}")
         self.tab_strip.refresh()
         self.sidebar.mark()
@@ -1116,6 +1190,7 @@ class MainWindow(QMainWindow):
         return plat.name_of(folder) or "This PC"
 
     def _header(self) -> None:
+        self._place_nav()
         if self.search_active():
             scope = dict(SCOPES)[self.search_scope]
             self.search_eyebrow.setText(f"Search  ·  {scope}")
@@ -1153,6 +1228,7 @@ class MainWindow(QMainWindow):
                 c.show()
         self.chips_host.setVisible(total > 0)
         self.chips_host.updateGeometry()
+        self.chip_scroll.fit()
 
     def _set_kind(self, cat: str | None) -> None:
         self.kind_filter = cat
@@ -2444,7 +2520,7 @@ class MainWindow(QMainWindow):
             self.workspace = "browse"
             self.switch.choose("browse")
             self.center.setCurrentWidget(self.browse_page)
-            self.nav_host.setVisible(True)
+            self._place_nav()
             self.fav_title_host.setVisible(False)
             self.sort_btn.setVisible(True)
             self.group_btn.setVisible(True)
@@ -2611,6 +2687,18 @@ class _Context:
 
     def list_size(self) -> int:
         return self.win.right_pane.list_size if self.right and self.win.right_pane else self.win.settings["list_size"]
+
+    def columns(self) -> list:
+        return self.win.right_pane.columns if self.right and self.win.right_pane else self.win.settings["columns"]
+
+    def set_columns(self, widths: list) -> None:
+        if self.right and self.win.right_pane:
+            self.win.right_pane.columns = list(widths)
+        else:
+            self.win.settings["columns"] = list(widths)
+
+    def reset_columns(self) -> None:
+        self.set_columns(DEFAULTS["columns"])
 
     def delegate_counts_reset(self) -> None:
         d = getattr(self.win, "fav_canvas", None)

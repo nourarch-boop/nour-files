@@ -19,6 +19,7 @@ class SplitPane:
         self.folder = start
         self.list_size = window.settings["list_size"]
         self.icon_size = window.settings["icon_size"]
+        self.columns = list(window.settings["columns"])
         self.back: list[str] = []
         self.forward: list[str] = []
         self.root = ""          # Detail View: the folder picked on the left; Up stops there
@@ -32,6 +33,7 @@ class SplitPane:
         self.title = QLabel()
         self.title.setFont(look.serif(24))
         self.title.setContentsMargins(18, 12, 12, 0)
+        self.title.setFixedHeight(44)          # in line with the left panel
         layout.addWidget(self.title)
         header = QHBoxLayout()
         header.setContentsMargins(10, 8, 10, 8)

@@ -139,35 +139,66 @@ class BrowseDelegate:
     def row_height(self) -> float:
         return max(46.0 if self.ctx.searching() else 36.0, self.ctx.list_size() + 12.0)
 
+    LEAST = {"name": 110, "kind": 44, "date": 60, "size": 48}
+    GAP = 10
+
     def _columns(self, r: QRectF) -> dict:
-        kind_w = 160 if r.width() > 720 else 0
-        size_w = 84
-        date_w = 140 if r.width() > 460 else 0
+        """Name takes what is left; a narrow panel leaves out the kind, then the date. The same as Columns.swift."""
+        widths = dict(zip(("kind", "date", "size"), self.ctx.columns()))
+        start = r.left() + max(44.0, self.ctx.list_size() + 20.0)
         right = r.right() - 10
-        cols = {}
-        if kind_w:
-            cols["kind"] = QRectF(right - kind_w, r.top(), kind_w, r.height())
-            right -= kind_w + 10
-        cols["size"] = QRectF(right - size_w, r.top(), size_w, r.height())
-        right -= size_w + 12
-        if date_w:
-            cols["date"] = QRectF(right - date_w, r.top(), date_w, r.height())
-            right -= date_w + 10
-        gap = max(44.0, self.ctx.list_size() + 20.0)
-        cols["name"] = QRectF(r.left() + gap, r.top(), right - r.left() - gap, r.height())
+
+        def room(keys):
+            return right - start - sum(widths[k] + self.GAP for k in keys)
+        shown = next((ks for ks in (("kind", "date", "size"), ("date", "size")) if room(ks) >= self.LEAST["name"] - 0.5), ("size",))
+        cols = {"name": QRectF(start, r.top(), max(10.0, room(shown)), r.height())}
+        x = right - sum(widths[k] + self.GAP for k in shown)
+        for k in shown:
+            x += self.GAP
+            cols[k] = QRectF(x, r.top(), widths[k], r.height())
+            x += widths[k]
         return cols
+
+    def column_edges(self, r: QRectF) -> list[tuple[str, float]]:
+        """The lines between the headings: (the column on the right of it, x)."""
+        return [(k, c.left() - self.GAP / 2) for k, c in self._columns(r).items() if k != "name"]
+
+    def move_edge(self, r: QRectF, right: str, dx: float, start: list) -> None:
+        """The line before `right` was dragged by dx since the widths were `start`: the column before it gets what this one gives."""
+        self.ctx.set_columns(start)
+        cols = self._columns(r)
+        keys = list(cols)
+        if right not in keys:
+            return
+        left = keys[keys.index(right) - 1]
+        least = self.LEAST
+        d = max(min(0.0, least[left] - cols[left].width()), min(max(0.0, cols[right].width() - least[right]), dx))
+        now = dict(zip(("kind", "date", "size"), start))
+        now[right] -= d
+        if left != "name":
+            now[left] += d
+        # a column that was left out stays out: it must not come in and take the room that Name just got
+        room = r.right() - 10 - r.left() - max(44.0, self.ctx.list_size() + 20.0) - sum(now[k] + self.GAP for k in ("date", "size"))
+        if "date" not in keys and room >= least["name"] - 0.5:
+            now["date"] += room - least["name"] + 2
+            room = least["name"] - 2
+        room -= now["kind"] + self.GAP
+        if "kind" not in keys and room >= least["name"] - 0.5:
+            now["kind"] += room - least["name"] + 2
+        self.ctx.set_columns([round(now[k]) for k in ("kind", "date", "size")])
 
     def paint_list_header(self, p: QPainter, r: QRectF) -> None:
         cols = self._columns(r)
         p.setFont(look.caps(10))
         p.setPen(look.p.muted)
         left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        for key, title, align in (("name", "Name", left), ("date", "Modified", left),
-                                  ("size", "Size", Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                                  ("kind", "Kind", left)):
+        for key, title, align in (("name", "Name", left), ("kind", "Kind", left), ("date", "Modified", left),
+                                  ("size", "Size", Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)):
             if key in cols:
-                p.drawText(cols[key], align, title.upper())
+                p.drawText(cols[key], align, elide(p, title.upper(), cols[key].width(), Qt.TextElideMode.ElideRight))
         p.setPen(QPen(look.p.border, 1))
+        for _key, x in self.column_edges(r):
+            p.drawLine(QPointF(x, r.top() + 5), QPointF(x, r.bottom() - 5))
         p.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.right(), r.bottom()))
 
     def paint_row(self, p: QPainter, r: QRectF, e: Entry, state: dict) -> None:
@@ -199,9 +230,9 @@ class BrowseDelegate:
         p.setFont(look.ui(12))
         p.setPen(look.p.muted)
         if "date" in cols:
-            p.drawText(cols["date"], left, fmt_date(it.modified, True))
+            p.drawText(cols["date"], left, elide(p, fmt_date(it.modified, True), cols["date"].width(), Qt.TextElideMode.ElideRight))
         p.drawText(cols["size"], Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                   "—" if it.is_dir else fmt_size(it.size))
+                   "—" if it.is_dir else elide(p, fmt_size(it.size), cols["size"].width(), Qt.TextElideMode.ElideRight))
         if "kind" in cols:
             p.drawText(cols["kind"], left, elide(p, it.kind, cols["kind"].width(), Qt.TextElideMode.ElideRight))
         p.setOpacity(1.0)

@@ -22,6 +22,7 @@ struct Session: Codable, Equatable {
     var rightActive = false
     var rightIconSize: Double?
     var rightListSize: Double?
+    var rightColumns: [Double]?
     var kind: String?
     var search = ""
     var scope: String?
@@ -59,6 +60,7 @@ extension AppModel {
             s.rightActive = paneActive
             s.rightIconSize = pane.settings.iconSize
             s.rightListSize = pane.settings.listSize
+            s.rightColumns = [pane.settings.colKind, pane.settings.colDate, pane.settings.colSize]
         }
         s.kind = kindFilter?.rawValue
         if isSearchActive { s.search = searchText; s.scope = searchScope.rawValue }
@@ -117,6 +119,7 @@ extension AppModel {
             p.pendingSelect = urls(r.selection)
             if let v = s.rightIconSize { p.settings.iconSize = v }
             if let v = s.rightListSize { p.settings.listSize = v }
+            if let c = s.rightColumns, c.count == 3 { p.settings.colKind = c[0]; p.settings.colDate = c[1]; p.settings.colSize = c[2] }
             pane = p
             splitView = true
             if s.detail == true {

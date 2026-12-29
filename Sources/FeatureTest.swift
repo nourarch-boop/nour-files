@@ -210,6 +210,19 @@ extension AppDelegate {
                     m.selection = Set(m.flat.filter { $0.name == "clip2.mp4" || $0.name == "clip3.mp4" }.map(\.url))
                     let p = m.pane!
                     p.selection = Set(p.flat.filter { $0.name == "note1.txt" }.map(\.url)); p.settings.listSize = 40
+                    var l = ListLayout(m.settings, width: 700, searching: false)
+                    let was = l
+                    l = l.moved(.kind, by: 60)
+                    ok(l.kind == was.kind - 60 && l.name == was.name + 60 && l.date == was.date, "dragging the line before Kind gives the room to Name")
+                    l = was.moved(.date, by: 30)
+                    ok(l.kind == was.kind + 30 && l.date == was.date - 30 && l.name == was.name, "the line between Kind and Date moves only those two")
+                    l = was.moved(.kind, by: -5000)
+                    ok(l.name >= 109 && l.showKind && l.moved(.size, by: 5000).size == 48, "no column can be dragged away")
+                    ok(!ListLayout(m.settings, width: 420, searching: false).showKind, "a narrow panel leaves out the kind")
+                    l = ListLayout(m.settings, width: 520, searching: false)
+                    let after = l.moved(.date, by: 80)
+                    ok(!l.showKind && !after.showKind && after.name == l.name + 80, "narrowing the date gives Name the room; the kind does not come in")
+                    p.settings.colDate = 99
                     m.paneActive = true
                     quit()
                 }
@@ -218,7 +231,7 @@ extension AppDelegate {
                 ok(m.tabs.count == 2 && m.currentFolder.path == big.path && m.workspace == .browse, "reopened: the same tabs and folder")
                 ok(m.splitView && p?.currentFolder.path == a.path && m.active === p, "Split View, the right folder, and the right side in use")
                 ok(name(m.selection) == ["clip2.mp4", "clip3.mp4"] && name(p?.selection ?? []) == ["note1.txt"], "the selection on both sides")
-                ok(p?.settings.listSize == 40 && m.settings.listSize != 40, "each side keeps its own size")
+                ok(p?.settings.listSize == 40 && m.settings.listSize != 40 && p?.settings.colDate == 99 && m.settings.colDate == 148, "each side keeps its own size")
                 p?.goBack(); m.goBack()
                 ok(m.currentFolder.path == a.path && p?.currentFolder.path != a.path, "Back still knows the way on both sides")
                 m.toggleSplit(); m.searchText = "clip"

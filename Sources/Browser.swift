@@ -47,7 +47,8 @@ struct BrowsePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             if m.isSearchActive { SearchHeader() } else { FolderHeader() }
-            KindChips()
+            if m.sideBySide { PathRow() }                                  // as on the right side; the top bar leaves it out
+            if !m.sideBySide || m.isSearchActive { KindChips() }           // else they are in the title row
             Hairline()
             ZStack {
                 if m.loadError != nil && !m.isSearchActive {
@@ -85,6 +86,29 @@ struct BrowsePanel: View {
 struct FolderHeader: View {
     @EnvironmentObject var m: AppModel
     var body: some View {
+        if m.sideBySide { beside } else { alone }
+    }
+
+    /// Two panels: the same title row as on the right, with the kinds in it (the path is in the row below).
+    private var beside: some View {
+        HStack(spacing: 10) {
+            Text(FileManager.default.displayName(atPath: m.currentFolder.path))
+                .font(NFont.headline(24)).foregroundStyle(m.p.text).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            if m.isFavorite(m.currentFolder) {
+                Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(m.p.muted)
+            }
+            if m.isLoading { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                KindChipRow()
+                ScrollView(.horizontal, showsIndicators: false) { KindChipRow() }
+            }
+            .frame(minWidth: 150, alignment: .trailing)
+        }
+        .frame(height: 32).padding(.leading, 18).padding(.trailing, 12).padding(.top, 12).padding(.bottom, 2)
+    }
+
+    private var alone: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(FileManager.default.displayName(atPath: m.currentFolder.path))
                 .font(NFont.headline(24)).foregroundStyle(m.p.text).lineLimit(1).truncationMode(.middle)
@@ -137,34 +161,32 @@ struct SearchHeader: View {
 }
 
 struct KindChips: View {
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            KindChipRow().padding(.horizontal, 18).padding(.vertical, 10)
+        }
+    }
+}
+
+struct KindChipRow: View {
     @EnvironmentObject var m: AppModel
     var body: some View {
-        let total = m.kindCounts.values.reduce(0, +)
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Chip(title: "All", count: total, on: m.kindFilter == nil) { m.kindFilter = nil }
-                ForEach(KindCategory.allCases, id: \.self) { k in
-                    if let n = m.kindCounts[k], n > 0 {
-                        Chip(title: k.title, count: n, icon: k.icon, on: m.kindFilter == k) {
-                            m.kindFilter = m.kindFilter == k ? nil : k
-                        }
+        HStack(spacing: 6) {
+            Chip(title: "All", count: m.kindCounts.values.reduce(0, +), on: m.kindFilter == nil) { m.kindFilter = nil }
+            ForEach(KindCategory.allCases, id: \.self) { k in
+                if let n = m.kindCounts[k], n > 0 {
+                    Chip(title: k.title, count: n, icon: k.icon, on: m.kindFilter == k) {
+                        m.kindFilter = m.kindFilter == k ? nil : k
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.vertical, 10)
         }
     }
 }
 
 // MARK: - List
 
-struct ListColumns {
-    static let kind: CGFloat = 150
-    static let date: CGFloat = 148
-    static let size: CGFloat = 78
-}
-
-/// How wide the list is: a narrow pane (Split View) leaves out the kind, then the date, so names keep their room.
+/// How wide the list is; the columns follow it (Columns.swift).
 private struct ListWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 1000 }
 extension EnvironmentValues {
     var listWidth: CGFloat { get { self[ListWidthKey.self] } set { self[ListWidthKey.self] = newValue } }
@@ -210,12 +232,20 @@ struct ListHeader: View {
     @EnvironmentObject var m: AppModel
     @Environment(\.listWidth) private var width
     var body: some View {
-        HStack(spacing: 10) {
-            head("Name", .name).padding(.leading, 34)
-            Spacer(minLength: 8)
-            if width >= 560 { head("Kind", .kind).frame(width: ListColumns.kind, alignment: .leading) }
-            if width >= 400 { head("Date modified", .modified).frame(width: ListColumns.date, alignment: .leading) }
-            head("Size", .size).frame(width: ListColumns.size, alignment: .trailing)
+        let l = ListLayout(m.settings, width: width, searching: m.isSearchActive)
+        HStack(spacing: 0) {
+            head("Name", .name).padding(.leading, l.icon + 10)
+            Spacer(minLength: 0)
+            if l.showKind {
+                ColumnGrip(layout: l, right: .kind)
+                head("Kind", .kind).frame(width: l.kind, alignment: .leading)
+            }
+            if l.showDate {
+                ColumnGrip(layout: l, right: .date)
+                head("Date modified", .modified).frame(width: l.date, alignment: .leading)
+            }
+            ColumnGrip(layout: l, right: .size)
+            head("Size", .size).frame(width: l.size, alignment: .trailing)
         }
         .padding(.horizontal, 18)
         .frame(height: 30)
@@ -226,7 +256,7 @@ struct ListHeader: View {
     private func head(_ title: String, _ key: SortKey) -> some View {
         Button { m.setSort(key) } label: {
             HStack(spacing: 4) {
-                Text(title).font(NFont.ui(11.5, .bold))
+                Text(title).font(NFont.ui(11.5, .bold)).lineLimit(1)
                 if m.settings.sortKey == key {
                     Image(systemName: m.settings.ascending ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .heavy))
                 }
@@ -262,8 +292,9 @@ struct FileRow: View {
 
     var body: some View {
         let selected = m.selection.contains(item.url)
+        let l = ListLayout(m.settings, width: width, searching: m.isSearchActive)
         HStack(spacing: 10) {
-            ItemIcon(url: item.url, size: max(m.isSearchActive ? 28 : 20, CGFloat(m.settings.listSize)), isFolder: item.isFolder)
+            ItemIcon(url: item.url, size: l.icon, isFolder: item.isFolder)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     if m.renaming == item.url { RenameBox(url: item.url, size: 13) }
@@ -281,18 +312,17 @@ struct FileRow: View {
                         .lineLimit(1).truncationMode(.head)
                 }
             }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            if width >= 560 {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if l.showKind {
                 Text(item.kind).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1)
-                    .frame(width: ListColumns.kind, alignment: .leading)
+                    .frame(width: l.kind, alignment: .leading)
             }
-            if width >= 400 {
-                Text(Fmt.date(item.modified)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.text.opacity(0.8))
-                    .frame(width: ListColumns.date, alignment: .leading)
+            if l.showDate {
+                Text(Fmt.date(item.modified)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.text.opacity(0.8)).lineLimit(1)
+                    .frame(width: l.date, alignment: .leading)
             }
-            Text(item.isFolder ? "—" : Fmt.size(item.size)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.muted)
-                .frame(width: ListColumns.size, alignment: .trailing)
+            Text(item.isFolder ? "—" : Fmt.size(item.size)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.muted).lineLimit(1)
+                .frame(width: l.size, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .frame(height: max(m.isSearchActive ? 46 : 38, CGFloat(m.settings.listSize) + 14))

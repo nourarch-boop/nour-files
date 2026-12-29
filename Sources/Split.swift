@@ -147,8 +147,6 @@ struct SplitPanes: View {
 struct RightPanel: View {
     @EnvironmentObject var m: AppModel
     @State private var dropping = false
-    @State private var address = ""
-    @FocusState private var typing: Bool
 
     var body: some View {
         if m.detailIdle {
@@ -168,28 +166,8 @@ struct RightPanel: View {
                 if m.isLoading { ProgressView().controlSize(.small) }
                 QuietButton(title: "", icon: "xmark", inset: true, compact: true) { m.setSecond(.off) }.help(m.detailRoot == nil ? "Close Split View" : "Close Detail View")
             }
-            .padding(.leading, 18).padding(.trailing, 12).padding(.top, 14).padding(.bottom, 4)
-            HStack(spacing: 5) {
-                QuietButton(title: "", icon: "chevron.left", compact: true, enabled: !m.back.isEmpty) { m.goBack() }.help("Back")
-                QuietButton(title: "", icon: "chevron.right", compact: true, enabled: !m.forward.isEmpty) { m.goForward() }.help("Forward")
-                QuietButton(title: "", icon: "arrow.up", compact: true, enabled: m.canGoUp) { m.goUp() }.help("Enclosing folder")
-                if m.detailRoot != nil {
-                    Text(m.detailTrail).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1).truncationMode(.head)
-                        .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                        .help(m.currentFolder.path)
-                } else {
-                    TextField("", text: $address)
-                        .textFieldStyle(.plain).font(NFont.ui(12)).foregroundStyle(m.p.text).focused($typing)
-                        .onSubmit(open)
-                        .onExitCommand { address = m.currentFolder.path; m.endEditing() }
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: m.p.r(9)).fill(m.p.surface))
-                        .overlay(RoundedRectangle(cornerRadius: m.p.r(9)).strokeBorder(typing ? m.p.accentBorder : m.p.border, lineWidth: 1.2))
-                        .help(m.currentFolder.path + "\nType a folder path and press Return")
-                    QuietButton(title: "", icon: "folder", compact: true) { choose() }.help("Choose a folder for this side")
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(height: 32).padding(.leading, 18).padding(.trailing, 12).padding(.top, 12).padding(.bottom, 2)
+            PathRow()
             Hairline()
             ZStack {
                 if m.loadError != nil { AccessMessage() }
@@ -210,6 +188,37 @@ struct RightPanel: View {
             DropKit.urls(providers) { m.dropFiles($0, into: m.currentFolder) }
             return true
         }
+    }
+}
+
+/// Back, Forward, Up and a path you can type, inside each panel while two are on screen (with one panel: the top bar).
+struct PathRow: View {
+    @EnvironmentObject var m: AppModel
+    @State private var address = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            QuietButton(title: "", icon: "chevron.left", compact: true, enabled: !m.back.isEmpty) { m.goBack() }.help("Back")
+            QuietButton(title: "", icon: "chevron.right", compact: true, enabled: !m.forward.isEmpty) { m.goForward() }.help("Forward")
+            QuietButton(title: "", icon: "arrow.up", compact: true, enabled: m.canGoUp) { m.goUp() }.help("Enclosing folder")
+            if m.detailRoot != nil {
+                Text(m.detailTrail).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1).truncationMode(.head)
+                    .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .help(m.currentFolder.path)
+            } else {
+                TextField("", text: $address)
+                    .textFieldStyle(.plain).font(NFont.ui(12)).foregroundStyle(m.p.text).focused($typing)
+                    .onSubmit(open)
+                    .onExitCommand { address = m.currentFolder.path; m.endEditing() }
+                    .padding(.horizontal, 9).frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: m.p.r(9)).fill(m.p.surface))
+                    .overlay(RoundedRectangle(cornerRadius: m.p.r(9)).strokeBorder(typing ? m.p.accentBorder : m.p.border, lineWidth: 1.2))
+                    .help(m.currentFolder.path + "\nType a folder path and press Return")
+                QuietButton(title: "", icon: "folder", compact: true) { choose() }.help("Choose a folder for this side")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .onAppear { address = m.currentFolder.path }
         .onChange(of: m.currentFolder) { _, u in address = u.path }
     }

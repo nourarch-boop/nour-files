@@ -21,6 +21,7 @@ DEFAULTS = {
     "view": "icons",               # list | icons (Browse)
     "fav_view": "icons",           # list | icons (Favorites)
     "icon_size": 150,
+    "columns": [150, 140, 84],     # list: widths of kind, date and size (drag the lines between the headings)
     "list_size": 26,               # list rows: icon size (the dock's size slider in list view)
     "fav_card_size": 220,          # favorite cards (the dock's size slider on Favorites)
     "sort": "name",                # name | kind | modified | created | size
@@ -87,6 +88,10 @@ class Store:
             for key, value in data.items():
                 if key in DEFAULTS and type(value) is type(DEFAULTS[key]):
                     settings[key] = value
+        cols = settings["columns"]
+        if len(cols) != 3 or not all(isinstance(x, (int, float)) and 40 <= x <= 900 for x in cols):
+            cols = DEFAULTS["columns"]
+        settings["columns"] = list(cols)
         return settings
 
     def save_settings(self, settings: dict) -> None:
