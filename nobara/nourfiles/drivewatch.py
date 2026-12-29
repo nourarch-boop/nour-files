@@ -34,5 +34,9 @@ class DriveWatch(QObject):
                 except RuntimeError:      # the window is already gone
                     return
 
+    def seen(self, now: list) -> None:
+        """The window already knows about this list (a drive it ejected itself)."""
+        self._known = [(d.path, d.title) for d in now]
+
     def stop(self) -> None:
         self._stop.set()

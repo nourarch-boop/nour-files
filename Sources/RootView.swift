@@ -18,11 +18,11 @@ struct RootView: View {
         ZStack(alignment: .topLeading) {
             m.p.bg.ignoresSafeArea()
             VStack(spacing: 10) {
-                TopRow()
+                GeometryReader { g in TopRow(narrow: g.size.width < 1300) }.frame(height: 48)
                 ToolbarBar()
                 GeometryReader { geo in HStack(spacing: 0) {
                     // Split View: Favorites, Locations and Drives open on the side you are working in
-                    SidebarPanel().environmentObject(m.active).frame(width: 238)
+                    SidebarPanel().environmentObject(m.detailView ? m : m.active).frame(width: 238)
                     Spacer().frame(width: 10)
                     if m.previewExpanded && m.active.previewItem != nil {
                         // Enlarged preview: the file list steps aside (arrows still move through it, Esc brings it back)
@@ -70,6 +70,7 @@ struct RootView: View {
             }
         }
         .overlay { CopyLayer() }
+        .overlay { ToastLayer() }
         .overlay { DialogHost().environmentObject(m.active) }
         .environment(\.colorScheme, m.p.dark ? .dark : .light)
     }
@@ -97,6 +98,7 @@ struct RootView: View {
 
 struct TopRow: View {
     @EnvironmentObject var m: AppModel
+    var narrow = false
     var body: some View {
         HStack(spacing: 12) {
             Spacer().frame(width: m.fullScreen ? 0 : 68)
@@ -108,9 +110,7 @@ struct TopRow: View {
                 .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
             SearchField().frame(minWidth: 170, idealWidth: m.tabs.count > 3 ? 230 : 340, maxWidth: m.tabs.count > 3 ? 230 : 340)
-            QuietButton(title: "Split View", icon: "rectangle.split.2x1", on: m.splitView && m.workspace == .browse) { m.toggleSplit() }
-                .fixedSize()
-                .help(m.splitView ? "Back to one folder (⌥⌘S)" : "Show two folders side by side (⌥⌘S)")
+            SecondPanelButtons(iconsOnly: narrow)
             TopCard().environmentObject(m.active)
         }
         .frame(height: 44)

@@ -181,6 +181,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if o.splitTest { runSplitTest() }
         if o.featureTest { runFeatureTest() }
+        if let name = o.ejectTest {        // a virtual drive made for the test
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                print("CAN", m.drives.map { "\($0.title)=\(AppModel.canEject($0.url))" }.sorted()); fflush(stdout)
+                if let d = m.drives.first(where: { $0.title == name }) { m.eject(d) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { print("AT \(m.currentFolder.path)", "drives", m.drives.map(\.title)); fflush(stdout); NSApp.terminate(nil) }
+        }
         if let step = o.sessionTest { runSessionTest(step) }
         if o.mediaTest {   // muted: play the selected clip with auto-play on; the next ones must follow by themselves
             MediaPlayer.muted = true
@@ -727,7 +734,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let themeItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: ""); themeItem.submenu = themeMenu
         viewMenu.addItem(themeItem)
         viewMenu.addItem(.separator())
-        viewMenu.addItem(item("Split View", "s", [.command, .option], checked: { h.splitView && h.workspace == .browse }) { h.toggleSplit() })
+        viewMenu.addItem(item("Split View", "s", [.command, .option], checked: { h.secondPanel == .split }) { h.pickSecond(.split) })
+        viewMenu.addItem(item("Detail View", "s", [.command, .option, .shift], checked: { h.secondPanel == .detail }) { h.pickSecond(.detail) })
         viewMenu.addItem(item("Fill Screen", "f", [.control, .command]) { [weak self] in self?.window.toggleFill() })
         viewMenu.addItem(item("Full Screen", "", checked: { h.fullScreen }) { [weak self] in self?.window.toggleFullScreen(nil) })
         let viewItem = NSMenuItem(); viewItem.submenu = viewMenu; main.addItem(viewItem)

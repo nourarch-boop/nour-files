@@ -1031,6 +1031,41 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
         row = side_row(K)
         top = row.mapTo(side.scroll.viewport(), row.rect().topLeft()).y()
         check(0 <= top <= side.scroll.viewport().height() - row.height(), "…and is scrolled into view")
+        # Eject in its right-click menu
+        from . import eject as eject_mod
+        real_can, real_eject = eject_mod.can, eject_mod.eject
+        eject_mod.can = lambda path: path == K
+        texts = [a.text() for a in win.build_place_menu(K).actions()]
+        home_texts = [a.text() for a in win.build_place_menu(plat.norm(str(Path.home()))).actions()]
+        check("Eject “USB DISK”" in texts and not any(t.startswith("Eject") for t in home_texts), "Right-click on the stick has Eject; other places do not")
+        win.set_split_view(True)
+        win.go(S(stick / "Photos"))
+        win.right_pane.go(K)
+        place = next(d for d in win.known_drives if d.path == K)
+        eject_mod.eject = lambda path: "a file on it is still open"
+        win.eject_drive(place)
+        check(win.current_folder != S(stick / "Photos") and win.right_pane.folder != K, "Eject first leaves the drive on both sides")
+        wait_until(lambda: not win.ejecting, 5000)
+        check(win.current_folder == S(stick / "Photos") and win.right_pane.folder == K and "not ejected" in win.status_label.text(),
+              "Could not eject: it says why and goes back — " + win.status_label.text())
+
+        def gone(path):
+            items_mod.drives = real_drives
+            return ""
+        eject_mod.eject = gone
+        win.eject_drive(place)
+        wait_until(lambda: not win.ejecting, 5000)
+        check(not any(r.path == K for r in side.rows) and "take it out" in win.status_label.text(), "Ejected: it leaves the list and says you can take it out")
+        shot("29b ejected.png")
+        eject_mod.can, eject_mod.eject = real_can, real_eject
+        check(not eject_mod.can("C:/" if plat.WIN else "/"), "The PC's own disk can never be ejected")
+        usb = {"path": "/dev/sdb", "type": "disk", "rm": True, "hotplug": True, "tran": "usb", "mountpoints": [None],
+               "children": [{"path": "/dev/sdb1", "type": "part", "mountpoints": ["/run/media/n/USB DISK"]}]}
+        own = {"path": "/dev/nvme0n1", "type": "disk", "rm": False, "hotplug": False, "tran": "nvme", "mountpoints": [None],
+               "children": [{"path": "/dev/nvme0n1p3", "type": "part", "mountpoints": ["/", "/home"]}, {"path": "/dev/nvme0n1p4", "type": "part", "mountpoints": ["/mnt/data"]}]}
+        check(eject_mod.find_disk("/run/media/n/USB DISK", [own, usb]) is usb and eject_mod.find_disk("/mnt/data", [own, usb]) is None, "Only removable disks are found")
+        items_mod.drives = lambda: real_drives() + [items_mod.Place("USB DISK", K, "hard-drive")]
+        wait_until(lambda: any(r.path == K for r in side.rows), 8000)
         win.set_split_view(True)
         win.go(S(stick / "Photos"))
         win.right_pane.go(K)
@@ -1185,6 +1220,37 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     win._activate_pane(False)
     win.go_back()
     check(win.current_folder == S(P), "…and Back still knows the way")
+    # Detail View: the right side shows what is inside the folder picked on the left
+    win.go(F)
+    win.canvas.select([])
+    win.second_buttons["detail"].click()
+    r = win.right_pane
+    check(win.second_panel() == "detail" and r.idle and not win.second_buttons["split"].isChecked() and win.second_buttons["detail"].isChecked(),
+          "Detail View waits for a folder to be picked")
+    shot("37 detail view, nothing picked.png")
+    win.use_side(True)
+    check(not win.right_active, "…and the empty right side cannot be used")
+    win.canvas.select([S(P)])
+    wait_until(lambda: not r.idle, 3000)
+    check(r.folder == S(P) and S(P / "Drawings") in r.canvas.index and win.current_folder == F, "A picked folder shows its sub folders and files on the right")
+    check(not r.can_go_up() and not r.back and win.sidebar.side_row.isHidden(), "…Up stops at the picked folder, and the sidebar opens on the left")
+    r.open_item(S(P / "Drawings"))
+    check(r.folder == S(P / "Drawings") and r.can_go_up() and r.address.text().endswith("›  Drawings") and win.canvas.selected_keys() == [S(P)], "…going deeper on the right")
+    wait(300)
+    check(r.folder == S(P / "Drawings"), "…and it stays there")
+    shot("38 detail view.png")
+    win = reopen(win)
+    r = win.right_pane
+    wait(300)
+    check(win.second_panel() == "detail" and r.folder == S(P / "Drawings") and win.canvas.selected_keys() == [S(P)], "Reopened: Detail View on the same folders")
+    win.canvas.select([f"{F}/R40 render.jpg"])
+    wait_until(lambda: r.idle, 3000)
+    check(r.idle, "A picked file: the hint shows")
+    win.open_on_right(S(P))
+    win.canvas.select([S(P)])
+    win.right_pane.go(F)
+    wait(300)
+    check(win.second_panel() == "split" and r.folder == F and r.address.text() == plat.native(F), "Split View: the right side is on its own again")
     win.set_split_view(False)
     win.search_field.setText("plan")
     wait_until(lambda: win.search_active() and not win.search_running, 5000)

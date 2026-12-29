@@ -209,6 +209,7 @@ struct LaunchOptions {
     var splitTest = false
     var featureTest = false
     var sessionTest: String?
+    var ejectTest: String?
     var fullPath = false
     var mediaTest = false
     var testWindow = false       // test runs (--data-dir or --test-window): built-in screen only, no keyboard
@@ -262,6 +263,7 @@ struct LaunchOptions {
             case "--kind": o.kind = next().flatMap(KindCategory.init(rawValue:))
             case "--split-test": o.splitTest = true
             case "--feature-test": o.featureTest = true
+            case "--eject-test": o.ejectTest = next()
             case "--session-test": o.sessionTest = next()
             case "--media-test": o.mediaTest = true
             case "--full-path": o.fullPath = true

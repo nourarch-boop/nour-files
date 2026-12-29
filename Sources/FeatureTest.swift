@@ -229,12 +229,48 @@ extension AppDelegate {
                 quit()
             case "check3":
                 ok(m.workspace == .favorites && name(m.selection) == ["Right"], "the Favorites page opens again with its selection")
-                m.setWorkspace(.browse); m.go(to: big); m.toggleSplit(); m.pane!.go(to: a)
+                m.go(to: root); m.setSecond(.detail)
+                ok(m.sideBySide && m.pane!.detailIdle, "Detail View waits for a folder to be picked")
+                m.useSide(right: true); ok(!m.paneActive, "…and the empty right side cannot be used")
+                at(0.6) { m.selection = [a] }
+                at(1.4) {
+                    let p = m.pane!
+                    ok(!p.detailIdle && p.currentFolder.path == a.path && p.flat.count == 2 && m.currentFolder.path == root.path, "a picked folder shows its sub folders and files on the right")
+                    ok(!p.canGoUp && p.back.isEmpty, "…and Up stops at the picked folder")
+                    m.selection = [right]
+                    at(0.6) {
+                        ok(p.currentFolder.path == right.path && m.active === m, "picking another folder follows, the left side stays in use")
+                        m.selection = [root.appendingPathComponent("plain.txt")]
+                        at(0.4) {
+                            ok(p.detailIdle, "a picked file: the hint shows")
+                            m.selection = Set(m.flat.filter { $0.name == "Tower A" }.map(\.url))
+                            at(0.6) {
+                                m.paneActive = true; p.go(to: big)
+                                ok(p.canGoUp && p.back.map(\.path) == [a.path] && p.detailTrail == "Tower A  ›  Big", "going deeper on the right, with Back")
+                                let shot = ProcessInfo.processInfo.environment["NF_SHOT"]
+                                at(0.9) { if let shot { self.detailShot(shot) }; quit() }
+                            }
+                        }
+                    }
+                }
+            case "check4":
+                ok(m.secondPanel == .detail && m.pane?.currentFolder.path == big.path && name(m.selection) == ["Tower A"], "Detail View is still there after reopening, on the same folders")
+                m.openOnRight(right)
+                ok(m.secondPanel == .split && m.pane?.currentFolder.path == right.path, "Open on the Right Side goes to Split View")
+                m.selection = []; m.selection = [a]
+                ok(m.pane?.currentFolder.path == right.path, "in Split View the right side is on its own")
+                m.go(to: big); m.pane!.go(to: a)
                 quit()
             default:
                 ok(m.currentFolder.path == root.path && m.splitView && m.pane?.currentFolder.path == root.path, "folders gone meanwhile: the nearest ones open")
                 quit()
             }
         }
+    }
+
+    private func detailShot(_ path: String) {
+        guard let v = window.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 }

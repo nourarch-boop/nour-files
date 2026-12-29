@@ -8,7 +8,7 @@ struct SidebarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if m.sideBySide { SidePicker() }
+            if m.secondPanel == .split { SidePicker() }
             ScrollViewReader { proxy in ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -77,6 +77,10 @@ struct SidebarPanel: View {
                             .contextMenu {
                                 Button("Open in New Tab") { m.newTab(at: v.url) }
                                 Button("Open on the Right Side") { m.openOnRight(v.url) }
+                                if AppModel.canEject(v.url) {
+                                    Divider()
+                                    Button("Eject “\(v.title)”") { m.eject(v) }
+                                }
                                 PropertiesMenuItem(urls: [v.url])
                             }
                             .id("drive:" + v.id)
