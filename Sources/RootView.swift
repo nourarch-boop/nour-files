@@ -12,27 +12,34 @@ struct RootView: View {
     @EnvironmentObject var m: AppModel
     @State private var dragStartWidth: Double?
 
+    private var split: Bool { m.splitView && m.workspace == .browse }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             m.p.bg.ignoresSafeArea()
             VStack(spacing: 10) {
                 TopRow()
                 ToolbarBar()
-                HStack(spacing: 0) {
-                    SidebarPanel().frame(width: 238)
+                GeometryReader { geo in HStack(spacing: 0) {
+                    // Split View: Favorites, Locations and Drives open on the side you are working in
+                    SidebarPanel().environmentObject(m.active).frame(width: 238)
                     Spacer().frame(width: 10)
-                    if m.previewExpanded && m.previewItem != nil {
+                    if m.previewExpanded && m.active.previewItem != nil {
                         // Enlarged preview: the file list steps aside (arrows still move through it, Esc brings it back)
-                        PreviewPanel().frame(maxWidth: .infinity)
+                        PreviewPanel().environmentObject(m.active).frame(maxWidth: .infinity)
                     } else {
                         Group {
-                            if m.workspace == .favorites { FavoritesPanel() } else { BrowsePanel() }
+                            if m.workspace == .favorites { FavoritesPanel() }
+                            else if m.splitView, let pane = m.pane { SplitPanes(pane: pane) }
+                            else { BrowsePanel() }
                         }
-                        .frame(minWidth: 420, maxWidth: .infinity)
+                        .frame(minWidth: split ? 200 : 420, maxWidth: .infinity)
                         resizeHandle
-                        PreviewPanel().frame(width: m.settings.previewWidth)
+                        // two folders need room: the preview gives some way while Split View is on
+                        PreviewPanel().environmentObject(m.active)
+                            .frame(width: split ? max(260, min(m.settings.previewWidth, geo.size.width - 258 - 760)) : m.settings.previewWidth)
                     }
-                }
+                } }
                 .frame(maxHeight: .infinity)
                 StatusLine()
             }
@@ -62,7 +69,7 @@ struct RootView: View {
                 }
             }
         }
-        .overlay { DialogHost() }
+        .overlay { DialogHost().environmentObject(m.active) }
         .environment(\.colorScheme, m.p.dark ? .dark : .light)
     }
 
@@ -97,17 +104,33 @@ struct TopRow: View {
                 .fixedSize()
             // tabs only get the space that is left; with many tabs they scroll sideways
             TabStrip()
-                .frame(minWidth: 40, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
             SearchField().frame(minWidth: 170, idealWidth: m.tabs.count > 3 ? 230 : 340, maxWidth: m.tabs.count > 3 ? 230 : 340)
-            CardButton(title: m.cardTitle, icon: m.cardIcon) { m.cardAction() }
+            QuietButton(title: "Split View", icon: "rectangle.split.2x1", on: m.splitView && m.workspace == .browse) { m.toggleSplit() }
                 .fixedSize()
-                .help(m.workspace == .favorites ? "Choose folders to keep in Favorites" : "Keep this folder (or the selected items) one click away")
+                .help(m.splitView ? "Back to one folder (⌥⌘S)" : "Show two folders side by side (⌥⌘S)")
+            TopCard().environmentObject(m.active)
         }
         .frame(height: 44)
         .padding(.top, 4)
         .background(TitleBarArea())
     }
+}
+
+/// The card button follows the side you are working in.
+struct TopCard: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View {
+        CardButton(title: m.cardTitle, icon: m.cardIcon) { m.cardAction() }
+            .fixedSize()
+            .help(m.workspace == .favorites ? "Choose folders to keep in Favorites" : "Keep this folder (or the selected items) one click away")
+    }
+}
+
+struct SummaryText: View {
+    @EnvironmentObject var m: AppModel
+    var body: some View { Text(m.summary).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1) }
 }
 
 struct SearchField: View {
@@ -133,6 +156,7 @@ struct SearchField: View {
         .background(RoundedRectangle(cornerRadius: m.p.r(11), style: .continuous).fill(m.p.surface))
         .overlay(RoundedRectangle(cornerRadius: m.p.r(11), style: .continuous)
             .strokeBorder(focused ? m.p.accentBorder : m.p.border, lineWidth: focused ? 1.5 : 1.2))
+        .onChange(of: focused) { _, on in if on { m.paneActive = false } }
         .onChange(of: m.focusSearchToken) { _, _ in focused = true }
     }
 
@@ -154,7 +178,7 @@ struct ToolbarBar: View {
                 QuietButton(title: "", icon: "chevron.left", compact: true, enabled: !m.back.isEmpty) { m.goBack() }.help("Back")
                 QuietButton(title: "", icon: "chevron.right", compact: true, enabled: !m.forward.isEmpty) { m.goForward() }.help("Forward")
                 QuietButton(title: "", icon: "arrow.up", compact: true, enabled: m.canGoUp) { m.goUp() }.help("Enclosing folder")
-                Breadcrumbs().padding(.leading, 4)
+                if m.fullPathShown { FullPathBar().padding(.leading, 4) } else { Breadcrumbs().padding(.leading, 4) }
             } else {
                 Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(m.p.muted)
                 Text("Favorites").font(NFont.ui(13, .semibold)).foregroundStyle(m.p.text)
@@ -189,7 +213,10 @@ struct Breadcrumbs: View {
                 if i > 0 {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(m.p.muted.opacity(0.7))
                 }
-                CrumbButton(title: c.title, icon: c.icon, last: i == crumbs.count - 1) { m.go(to: c.url) }
+                CrumbButton(title: c.title, icon: c.icon, last: i == crumbs.count - 1) {
+                    if i == crumbs.count - 1 { m.fullPathShown = true } else { m.go(to: c.url) }
+                }
+                .help(i == crumbs.count - 1 ? "Click to see the full path" : c.url.path)
                     .folderDrop(i == crumbs.count - 1 ? nil : c.url, radius: 8)
             }
         }
@@ -338,7 +365,7 @@ struct StatusLine: View {
                     .underline()
             }
             Spacer()
-            Text(m.summary).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1)
+            SummaryText().environmentObject(m.active)
         }
         .padding(.horizontal, 8)
         .frame(height: 20)

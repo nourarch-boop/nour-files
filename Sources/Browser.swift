@@ -88,6 +88,8 @@ struct FolderHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(FileManager.default.displayName(atPath: m.currentFolder.path))
                 .font(NFont.headline(24)).foregroundStyle(m.p.text).lineLimit(1).truncationMode(.middle)
+                .onTapGesture { m.fullPathShown = true }
+                .help("Click to see the full path")
             if m.isFavorite(m.currentFolder) {
                 Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(m.p.muted)
             }
@@ -160,10 +162,18 @@ struct ListColumns {
     static let kind: CGFloat = 150
     static let date: CGFloat = 148
     static let size: CGFloat = 78
-    }
+}
+
+/// How wide the list is: a narrow pane (Split View) leaves out the kind, then the date, so names keep their room.
+private struct ListWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 1000 }
+extension EnvironmentValues {
+    var listWidth: CGFloat { get { self[ListWidthKey.self] } set { self[ListWidthKey.self] = newValue } }
+}
 
 struct FileListView: View {
     @EnvironmentObject var m: AppModel
+
+    @State private var width: CGFloat = 1000
 
     var body: some View {
         VStack(spacing: 0) {
@@ -188,19 +198,23 @@ struct FileListView: View {
                     }
                     .onChange(of: m.scrollToken) { _, _ in if let t = m.scrollTarget { proxy.scrollTo(t, anchor: nil) } }
                 }
+                .onAppear { width = geo.size.width }
+                .onChange(of: geo.size.width) { _, w in width = w }
             }
         }
+        .environment(\.listWidth, width)
     }
 }
 
 struct ListHeader: View {
     @EnvironmentObject var m: AppModel
+    @Environment(\.listWidth) private var width
     var body: some View {
         HStack(spacing: 10) {
             head("Name", .name).padding(.leading, 34)
             Spacer(minLength: 8)
-            head("Kind", .kind).frame(width: ListColumns.kind, alignment: .leading)
-            head("Date modified", .modified).frame(width: ListColumns.date, alignment: .leading)
+            if width >= 560 { head("Kind", .kind).frame(width: ListColumns.kind, alignment: .leading) }
+            if width >= 400 { head("Date modified", .modified).frame(width: ListColumns.date, alignment: .leading) }
             head("Size", .size).frame(width: ListColumns.size, alignment: .trailing)
         }
         .padding(.horizontal, 18)
@@ -243,12 +257,13 @@ struct FileRow: View {
     @EnvironmentObject var m: AppModel
     let item: FileItem
     let zebra: Bool
+    @Environment(\.listWidth) private var width
     @State private var hover = false
 
     var body: some View {
         let selected = m.selection.contains(item.url)
         HStack(spacing: 10) {
-            ItemIcon(url: item.url, size: max(m.isSearchActive ? 28 : 20, CGFloat(m.settings.listSize)))
+            ItemIcon(url: item.url, size: max(m.isSearchActive ? 28 : 20, CGFloat(m.settings.listSize)), isFolder: item.isFolder)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
                     Text(item.name).font(NFont.ui(13, selected ? .medium : .regular)).foregroundStyle(m.p.text)
@@ -264,10 +279,14 @@ struct FileRow: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Text(item.kind).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1)
-                .frame(width: ListColumns.kind, alignment: .leading)
-            Text(Fmt.date(item.modified)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.text.opacity(0.8))
-                .frame(width: ListColumns.date, alignment: .leading)
+            if width >= 560 {
+                Text(item.kind).font(NFont.ui(12)).foregroundStyle(m.p.muted).lineLimit(1)
+                    .frame(width: ListColumns.kind, alignment: .leading)
+            }
+            if width >= 400 {
+                Text(Fmt.date(item.modified)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.text.opacity(0.8))
+                    .frame(width: ListColumns.date, alignment: .leading)
+            }
             Text(item.isFolder ? "—" : Fmt.size(item.size)).font(NFont.ui(12).monospacedDigit()).foregroundStyle(m.p.muted)
                 .frame(width: ListColumns.size, alignment: .trailing)
         }
@@ -395,7 +414,7 @@ struct IconTile: View {
         let selected = m.selection.contains(item.url)
         VStack(spacing: 6) {
             // pictures use the tile's full width; the box is a little wider than tall, like most renders
-            ItemIcon(url: item.url, size: tile - 16, height: icon * 0.82)
+            ItemIcon(url: item.url, size: tile - 16, height: icon * 0.82, isFolder: item.isFolder)
                 .shadow(color: .black.opacity(item.category == .image || item.category == .pdf ? 0.12 : 0), radius: 3, y: 1)
             VStack(spacing: 2) {
                 HStack(alignment: .top, spacing: 4) {

@@ -128,13 +128,22 @@ final class AppModel: ObservableObject {
     /// The system clipboard (test runs use a private one so the real clipboard is never touched).
     let pasteboard: NSPasteboard
 
-    @Published var settings: Settings { didSet { scheduleSave() } }
-    @Published var favorites: [Favorite] = []
+    // Split View (Split.swift): the right pane is a model of its own, tied to the main one
+    weak var host: AppModel?
+    @Published var pane: AppModel?
+    @Published var splitView = false
+    @Published var paneActive = false
+    var mirroring = false
+    let frames = FrameBox()
+    @Published var fullPathShown = false
+
+    @Published var settings: Settings { didSet { scheduleSave(); mirrorSettings() } }
+    @Published var favorites: [Favorite] = [] { didSet { mirror { $0.favorites = favorites } } }
     @Published private(set) var favEntries: [FavEntry] = []
     @Published var favFilter = 0 { didSet { recomputeFavorites() } }     // 0 all, 1 folders, 2 files
 
     @Published var workspace: Workspace = .browse { didSet { if workspace != oldValue { typeFindClose(); if workspace != .browse { guideClose() } } } }
-    @Published var currentFolder: URL { didSet { if currentFolder != oldValue { typeFindClose(); syncActiveTab(); guideFolderChanged() } } }
+    @Published var currentFolder: URL { didSet { if currentFolder != oldValue { fullPathShown = false; typeFindClose(); syncActiveTab(); guideFolderChanged() } } }
     // the floating sub folder guide (FolderGuide.swift)
     // kept in its own small model, so the card's updates repaint the card only, never the file list
     let guideBox = GuideBox()
@@ -172,21 +181,23 @@ final class AppModel: ObservableObject {
     @Published private(set) var searchTruncated = false
     @Published var focusSearchToken = 0
 
-    @Published var status = ""
-    @Published var undoStep: UndoStep? = nil
+    @Published var status = "" { didSet { host?.status = status } }
+    @Published var undoStep: UndoStep? = nil { didSet { if let host { host.undoStep = undoStep } } }
     /// Files marked with Cut: the next Paste moves them (like Windows).
-    @Published var cutItems: Set<URL> = []
+    @Published var cutItems: Set<URL> = [] {
+        didSet { mirror { $0.cutChangeCount = cutChangeCount; $0.cutItems = cutItems } }
+    }
     private var cutChangeCount = -1
     /// Items being dragged from inside the app (all selected items move together).
-    var dragging: [URL] = []
+    var dragging: [URL] = [] { didSet { mirror { $0.dragging = dragging } } }
     @Published var dialog: DialogKind?
     @Published var openMenu: String?
     @Published var folderInfo: [String: FolderInfo] = [:]
     /// Folder colours chosen in Nour Files: path → "#RRGGBB" (kept in folder-colors.json).
-    @Published var folderColors: [String: String] = [:]
-    @Published var previewExpanded = false
+    @Published var folderColors: [String: String] = [:] { didSet { mirror { $0.folderColors = folderColors } } }
+    @Published var previewExpanded = false { didSet { if previewExpanded != oldValue { mirror { $0.previewExpanded = previewExpanded } } } }
     @Published var fullScreen = false
-    @Published var working = 0            // background jobs (unzipping) — shows a spinner in the status line
+    @Published var working = 0 { didSet { host?.working += working - oldValue } }           // background jobs (unzipping) — shows a spinner in the status line
     @Published var pdfPage = 0
     @Published var pdfPages = 0
     weak var pdfView: PDFView?
@@ -268,9 +279,26 @@ final class AppModel: ObservableObject {
         if options.welcome || (!s.welcomeShown && !options.noWelcome) { dialog = .welcome }
     }
 
+    /// The right pane of Split View.
+    init(host: AppModel, folder: URL) {
+        options = host.options
+        pasteboard = host.pasteboard
+        store = host.store
+        settings = host.settings
+        favorites = host.favorites
+        folderColors = host.folderColors
+        currentFolder = folder.standardizedFileURL
+        cutItems = host.cutItems
+        cutChangeCount = host.cutChangeCount
+        window = host.window
+        self.host = host
+        load()
+    }
+
     // MARK: - Settings
 
     private func scheduleSave() {
+        guard host == nil else { return }      // the main model saves for both
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -299,6 +327,7 @@ final class AppModel: ObservableObject {
     func setGroup(_ g: GroupMode) { settings.groupMode = g; recompute() }
 
     func setTheme(_ t: ThemeName) {
+        if let host { host.setTheme(t); return }
         settings.theme = t
         window?.applyTheme(p)
     }
@@ -363,11 +392,14 @@ final class AppModel: ObservableObject {
         }
         captureTab()
         activeTab = id
+        paneActive = false
         restoreTab(t)
     }
 
     /// A new tab next to the current one, showing `url` (or the folder you are in).
     func newTab(at url: URL? = nil) {
+        if let host { host.newTab(at: url ?? currentFolder); return }
+        paneActive = false
         captureTab()
         let folder = (url ?? currentFolder).standardizedFileURL
         let t = BrowseTab(folder: folder.path)
@@ -416,6 +448,7 @@ final class AppModel: ObservableObject {
     }
 
     func setWorkspace(_ w: Workspace) {
+        if let host { host.setWorkspace(w); return }
         guard w != workspace else { return }
         openMenu = nil
         previewExpanded = false
@@ -436,6 +469,7 @@ final class AppModel: ObservableObject {
         openMenu = nil
         previewExpanded = false
         workspace = .browse
+        if host == nil { paneActive = false }
         currentFolder = target
         kindFilter = nil
         selection = []
@@ -524,7 +558,13 @@ final class AppModel: ObservableObject {
 
     private func scheduleReload() {
         reloadWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.load() }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            // the folder itself is gone (moved to the Trash from the other side, or in Finder): show the nearest one left
+            var u = self.currentFolder
+            while !FileManager.default.fileExists(atPath: u.path), u.path != "/" { u = u.deletingLastPathComponent() }
+            if u != self.currentFolder { self.go(to: u, record: false) } else { self.load() }
+        }
         reloadWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
@@ -727,6 +767,7 @@ final class AppModel: ObservableObject {
     func persistFavorites() {
         store.save(favorites)
         recomputeFavorites()
+        peer?.recomputeFavorites()
     }
 
     func chooseFoldersToFavorite() {
@@ -766,7 +807,7 @@ final class AppModel: ObservableObject {
         let targets = cardTargets
         if targets.allSatisfy(isFavorite) {
             setWorkspace(.favorites)
-            selection = Set(targets)
+            (host ?? self).selection = Set(targets)
             return
         }
         addFavorites(targets)
@@ -865,7 +906,7 @@ final class AppModel: ObservableObject {
 
     private func selectionChanged() {
         if pdfView == nil || previewItem?.category != .pdf { pdfPage = 0; pdfPages = 0 }
-        window?.refreshQuickLook(urls: orderedSelection)
+        if active === self { window?.refreshQuickLook(urls: orderedSelection) }
     }
 
     // MARK: - Opening
@@ -1068,6 +1109,7 @@ final class AppModel: ObservableObject {
     func quickLook() {
         let urls = orderedSelection
         guard !urls.isEmpty else { status = "Select a file first, then press Space for Quick Look"; return }
+        MediaPlayer.current?.pause()
         window?.toggleQuickLook(urls: urls)
     }
 
@@ -1151,6 +1193,7 @@ final class AppModel: ObservableObject {
             if changed { favorites[i].bookmark = try? URL(fileURLWithPath: favorites[i].path).bookmarkData() }
         }
         if changed { persistFavorites() }
+        peer?.followFolder(old, new)
     }
 
     static func sameVolume(_ a: URL, _ b: URL) -> Bool {

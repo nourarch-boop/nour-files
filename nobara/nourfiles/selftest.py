@@ -934,6 +934,65 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
     wait(400)
     check(len(_look._listeners) - before < 40, f"Clicking around does not pile up memory ({len(_look._listeners) - before} extra)")
 
+    # --- Split View: the sidebar opens on the side you are working in
+    from PySide6.QtTest import QTest
+    side_a, side_b, side_f = (files / "sides" / n for n in ("A", "B", "Fav"))
+    for d in (side_a, side_b, side_f):
+        d.mkdir(parents=True)
+    (side_f / "in favorite.txt").write_text("x", encoding="utf-8")
+    A, B, V = S(side_a), S(side_b), S(side_f)
+    side = win.sidebar
+
+    def press(widget) -> None:
+        QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+        wait(150)
+
+    def side_row(path: str):
+        return next(r for r in side.rows if r.path == path)
+
+    win.go(A)
+    win.add_favorites([V, V + "/in favorite.txt"])
+    check(side.side_row.isHidden(), "One folder: the sidebar has no Left / Right switch")
+    win.set_split_view(True)
+    win.right_pane.go(B)
+    wait(200)
+    check(not side.side_row.isHidden() and side.side_switch.value == "right", "Split View: the switch shows, on the side in use")
+    press(side_row(V))
+    check(win.right_pane.folder == V and win.current_folder == A and win.right_active, "Right side in use: a favorite opens on the right, the left stays")
+    check(side_row(V).selected, "The sidebar marks the right side's folder")
+    shot("27 favorites on the right side.png")
+    win.right_pane.go_back()
+    wait(150)
+    check(win.right_pane.folder == B and not side_row(V).selected, "Back on the right returns")
+    press(side_row(V + "/in favorite.txt"))
+    check(win.right_pane.folder == V and win.right_pane.canvas.selected_keys() == [V + "/in favorite.txt"],
+          "A favorite file is shown and selected on the right")
+    win.right_pane.go(B)
+    press(side.side_switch.buttons["left"])
+    check(not win.right_active and side.side_switch.value == "left", "The switch chooses Left")
+    press(side_row(V))
+    check(win.current_folder == V and win.right_pane.folder == B, "Left side in use: it opens on the left, the right stays")
+    press(side.side_switch.buttons["right"])
+    check(win.right_active and side.side_switch.value == "right", "The switch chooses Right")
+    place = next(r for r in side.rows if not r.fav_id and not r.is_trash and os.path.isdir(r.path))
+    press(place)
+    check(plat.same(win.right_pane.folder, place.path) and win.current_folder == V, "Locations open on the right too")
+    win.set_split_view(False)
+    check(side.side_row.isHidden() and not win.right_active, "Split View off: the switch goes away")
+    act = next((a for a in win.build_favorite_menu([V]).actions() if a.text() == "Open on the Right Side"), None)
+    win.go(A)
+    if act:
+        win.open_on_right(V)
+    wait(200)
+    check(act is not None and win.side_by_side() and win.right_active and win.right_pane.folder == V and win.current_folder == A,
+          "Right-click, Open on the Right Side starts Split View")
+    win.set_theme("photoshop")
+    shot("28 favorites on the right side, photoshop.png")
+    win.set_theme("standard")
+    win.set_split_view(False)
+    win.remove_favorites([V, V + "/in favorite.txt"])
+    win.go(F)
+
     # --- Photoshop Style
     win.canvas.select([f"{F}/R40 render.jpg"])
     win.set_theme("photoshop")

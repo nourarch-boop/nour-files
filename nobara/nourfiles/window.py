@@ -692,6 +692,7 @@ class MainWindow(QMainWindow):
             self.canvas.setFocus()
         self.split_view_button.setChecked(enabled)
         self._selection_changed()
+        self.sidebar.mark()
 
     def _pane_nav(self, method: str, primary, *args) -> None:
         if self.right_active:
@@ -714,6 +715,7 @@ class MainWindow(QMainWindow):
             if right:
                 self.typefind.close()
             self._selection_changed(refresh_docks=False)
+            self.sidebar.mark()
 
     def set_view(self, mode: str) -> None:
         key = "view" if self.workspace == "browse" else "fav_view"
@@ -841,7 +843,33 @@ class MainWindow(QMainWindow):
         self.save_settings()
 
     def show_in_browse(self, path: str) -> None:
-        self.go(path)
+        self.open_on_side(path)
+
+    # ---- Split View: the sidebar opens on the side you are working in
+
+    def side_by_side(self) -> bool:
+        """Two folders are on screen now (not the Favorites page)."""
+        return self.workspace == "browse" and self.right_pane is not None and not self.right_pane.widget.isHidden()
+
+    def use_side(self, right: bool) -> None:
+        if self.side_by_side():
+            self._activate_pane(right)
+            self.active_canvas().setFocus()
+
+    def open_on_side(self, path: str) -> None:
+        if self.right_active and self.side_by_side():
+            if self.expanded:
+                self.toggle_expanded()
+            self.right_pane.show(path)
+        else:
+            self.go(path)
+
+    def open_on_right(self, path: str) -> None:
+        """Opens a folder in the right pane, starting Split View if it is off."""
+        if not self.side_by_side():
+            self.set_split_view(True)
+        self._activate_pane(True)
+        self.open_on_side(path)
 
     def go_back(self) -> None:
         if self.typefind.active:   # Backspace while typing a name removes a letter
@@ -1578,6 +1606,8 @@ class MainWindow(QMainWindow):
             m.addAction("Set as Desktop Wallpaper", lambda: self.set_wallpaper(p0))
         if dirs:
             m.addAction("Open in New Tab", lambda: [self.new_tab(d) for d in dirs])
+            if len(paths) == 1:
+                m.addAction("Open on the Right Side", lambda: self.open_on_right(p0))
             m.addAction("Color…", lambda: self.choose_color(dirs))
         m.addAction("Show in Folder", lambda: self.reveal(paths))
         if len(paths) == 1:
@@ -1649,7 +1679,7 @@ class MainWindow(QMainWindow):
             return
         tdir = trash_dir()
         os.makedirs(tdir, exist_ok=True)
-        self.go(tdir)
+        self.open_on_side(tdir)
 
     def trash_menu(self, pos: QPoint) -> None:
         if plat.WIN:
@@ -1710,6 +1740,7 @@ class MainWindow(QMainWindow):
     def place_menu(self, path: str, pos: QPoint) -> None:
         m = self._menu()
         m.addAction("Open in New Tab", lambda: self.new_tab(path))
+        m.addAction("Open on the Right Side", lambda: self.open_on_right(path))
         m.addAction("Color…", lambda: self.choose_color([path]))
         if not self.is_favorite(path):
             m.addAction("Add to Favorites", lambda: self.add_favorites([path]))

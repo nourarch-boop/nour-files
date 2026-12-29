@@ -46,7 +46,7 @@ final class NourWindow: NSWindow, QLPreviewPanelDataSource, QLPreviewPanelDelega
         qlURLs[index] as NSURL
     }
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard event.type == .keyDown, let m = model else { return false }
+        guard event.type == .keyDown, let m = model?.active else { return false }
         switch event.keyCode {
         case 123: m.move(.left, extend: false); return true
         case 124: m.move(.right, extend: false); return true
@@ -74,16 +74,17 @@ final class NourWindow: NSWindow, QLPreviewPanelDataSource, QLPreviewPanelDelega
     }
 
     // Edit menu, when no text field is being edited
-    @objc func copy(_ sender: Any?) { model?.copySelectionToPasteboard() }
-    @objc func cut(_ sender: Any?) { model?.cutSelection() }
-    @objc func paste(_ sender: Any?) { model?.pasteFiles() }
-    @objc override func selectAll(_ sender: Any?) { model?.selectAll() }
+    @objc func copy(_ sender: Any?) { model?.active.copySelectionToPasteboard() }
+    @objc func cut(_ sender: Any?) { model?.active.cutSelection() }
+    @objc func paste(_ sender: Any?) { model?.active.pasteFiles() }
+    @objc override func selectAll(_ sender: Any?) { model?.active.selectAll() }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var window: NourWindow!
     var model: AppModel!
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
     private var handlers: [MenuHandler] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -135,6 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let area = builtIn?.visibleFrame {
                 let w = min(window.frame.width, area.width), h = min(window.frame.height, area.height)
                 window.setFrame(NSRect(x: area.minX, y: area.maxY - h, width: w, height: h), display: false)
+            } else {
+                // Lid closed: the test runs unseen, nothing shows on the other screen and clicks pass through.
+                NSApp.setActivationPolicy(.accessory)
+                window.alphaValue = 0
+                window.ignoresMouseEvents = true
             }
             window.orderFrontRegardless()
         } else {
@@ -165,7 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 print("TEST pdf page \(m.pdfPage) of \(m.pdfPages)"); fflush(stdout)
             }
         }
-        if o.fill {
+        if o.splitTest { runSplitTest() }
+        if o.mediaTest {   // muted: play the selected clip with auto-play on; the next ones must follow by themselves
+            MediaPlayer.muted = true
+            MediaPlayer.autoplay = true
+            for t in [2.0, 7.5, 12.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                    let p = MediaPlayer.current
+                    print(String(format: "TEST media at %.1f: %@ playing %@ time %.1f of %.1f", t, m.previewItem?.name ?? "-", "\(p?.playing ?? false)", p?.time ?? -1, p?.duration ?? -1)); fflush(stdout)
+                }
+            }
+        }
+        if o.fullPath { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { m.fullPathShown = true } }
+        if o.fill && !o.splitTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 self.window.toggleFill()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -319,6 +337,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Test aid: Split View through the same calls the mouse and keys make. Needs --open <A> --into <B>.
+    private func runSplitTest() {
+        let m = model!, o = m.options
+        guard let b = o.dropInto?.standardizedFileURL else { return }
+        let a = m.currentFolder
+        func ok(_ c: Bool, _ t: String) { print("\(c ? "PASS" : "FAIL")  \(t)"); fflush(stdout) }
+        func at(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+        func click(_ x: CGFloat, _ y: CGFloat) {
+            let h = window.contentView!.bounds.height
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { 
+                    if window.ignoresMouseEvents {      // unseen window (lid closed): macOS drops posted clicks, so hand them over
+                        if t == .leftMouseDown { m.mouseDown(at: CGPoint(x: x, y: y)) }
+                        window.sendEvent(e)
+                    } else { NSApp.postEvent(e, atStart: false) }
+                }
+            }
+        }
+        // Favorites with Split View: real clicks on the Left / Right switch and on the first favorite in the sidebar
+        func shot(_ name: String) {      // NF_SHOTS=<folder>: pictures drawn by the app itself, works with the window unseen
+            guard let dir = ProcessInfo.processInfo.environment["NF_SHOTS"], let v = window.contentView,
+                  let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
+        }
+        func sidebarTest() {
+            let r = m.pane!, top = m.frames.left.minY
+            let fav = a.deletingLastPathComponent()
+            m.removeFavorites(m.favorites.map(\.url)); m.addFavorites([fav])
+            click(m.frames.right.midX, m.frames.right.midY + 120)
+            at(0.6) {
+                click(100, top + 84)
+                at(0.8) {
+                    ok(r.currentFolder.path == fav.path && m.currentFolder == a, "right side active: a favorite opens on the right, the left stays")
+                    ok(m.active === r, "the right side stays active")
+                    shot("right")
+                    r.goBack(); ok(r.currentFolder == b, "Back on the right returns")
+                    click(142, top + 28)
+                    at(0.6) {
+                        ok(m.active === m, "the switch chooses Left")
+                        click(100, top + 84)
+                        at(0.8) {
+                            ok(m.currentFolder.path == fav.path && r.currentFolder == b, "left side active: it opens on the left, the right stays")
+                            shot("left")
+                            click(210, top + 28)
+                            at(0.6) {
+                                ok(m.active === r, "the switch chooses Right")
+                                m.toggleSplit(); m.openOnRight(fav)
+                                ok(m.sideBySide && m.active === r && r.currentFolder.path == fav.path, "Open on the Right Side starts Split View")
+                                print("SPLIT-DONE"); fflush(stdout)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        at(1.5) { m.dialog = nil; m.toggleSplit(); m.pane!.go(to: b) }
+        at(2.7) {
+            let r = m.pane!
+            ok(m.splitView && r.currentFolder == b && m.currentFolder == a, "two folders side by side")
+            click(m.frames.right.midX, m.frames.right.midY + 120)
+        }
+        at(3.2) {
+            let r = m.pane!
+            ok(m.paneActive && m.active === r, "a click on the right side makes it the active one")
+            if let f = r.flat.first(where: { !$0.isFolder }) { r.selectAndShow(f.url); ok(m.active.previewItem?.url == f.url, "the preview follows the right side") }
+            click(m.frames.left.midX, m.frames.left.midY + 120)
+        }
+        at(3.8) {
+            let r = m.pane!
+            ok(m.active === m, "a click on the left side makes it active again")
+            m.setSort(.size); ok(r.settings.sortKey == .size, "sorting is the same on both sides"); m.setSort(.name)
+            let own = r.settings.iconSize; m.settings.iconSize = own + 20; ok(r.settings.iconSize == own, "each side keeps its own size"); m.settings.iconSize = own
+            guard let f = m.flat.first(where: { !$0.isFolder }) else { return }
+            m.selectAndShow(f.url); m.cutSelection()
+            ok(r.isCut(f.url) && r.cutPending, "a cut on the left is known on the right")
+            r.pasteFiles()
+            at(1.2) {
+                ok(r.flat.contains { $0.name == f.name } && !m.flat.contains { $0.name == f.name }, "cut left, paste right moves it, both lists refresh")
+                ok(m.undoStep != nil, "Undo is offered"); m.undoLast()
+                at(1.2) {
+                    ok(m.flat.contains { $0.name == f.name } && !r.flat.contains { $0.name == f.name }, "Undo puts it back")
+                    r.addFavorites([b]); ok(m.isFavorite(b) && m.favEntries.count == 1, "a favorite added on the right shows everywhere")
+                    m.setFolderColor("#E11D48", for: [b]); ok(r.folderColorHex(b) == "#E11D48", "folder colours are shared")
+                    let moved = b.deletingLastPathComponent().appendingPathComponent(b.lastPathComponent + " renamed")
+                    m.rename(b, to: moved.lastPathComponent)
+                    at(0.9) {
+                        ok(r.currentFolder.path == moved.path, "renaming the right side's folder keeps it open")
+                        m.rename(moved, to: b.lastPathComponent)
+                        at(0.9) {
+                            r.goUp(); ok(r.currentFolder.path == b.deletingLastPathComponent().path, "Up"); r.goBack(); ok(r.currentFolder.path == b.path, "Back")
+                            m.removeFavorites([b]); ok(!r.isFavorite(b), "favorite removed on both")
+                            if o.fill { m.toggleSplit(); ok(!m.splitView && m.active === m, "Split View closes") }
+                            r.setFolderColor(nil, for: [b])
+                            if !o.fill { sidebarTest(); return }
+                            print("SPLIT-DONE"); fflush(stdout)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Test aid: which view would receive a click at a few points of the top row.
     private func reportHits() {
         guard let frameView = window.contentView?.superview else { return }
@@ -344,14 +466,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Keyboard
 
     private func installKeyMonitor() {
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            if let self, e.window === self.window, let v = self.window.contentView {
+                self.model.mouseDown(at: CGPoint(x: e.locationInWindow.x, y: v.bounds.height - e.locationInWindow.y))
+            }
+            return e
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, let m = self.model, e.window === self.window else { return e }
+            guard let self, let main = self.model, e.window === self.window else { return e }
+            let m = main.active       // Split View: the keys work on the side you clicked last
             let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if m.dialog != nil {
                 if e.keyCode == 53 { m.dialog = nil; return nil }
                 return e
             }
-            if m.openMenu != nil && e.keyCode == 53 { m.openMenu = nil; return nil }
+            if main.openMenu != nil && e.keyCode == 53 { main.openMenu = nil; return nil }
             // Page Up / Page Down turn the pages of the PDF in the preview, wherever the focus is.
             if (e.keyCode == 121 || e.keyCode == 116) && m.pdfView != nil && !flags.contains(.command) {
                 m.pdfStep(e.keyCode == 121 ? 1 : -1)
@@ -426,7 +555,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildMenu() {
         let main = NSMenu()
-        let m = model!
+        let h = model!                       // the window's own things: tabs, search box, theme
+        var m: AppModel { h.active }         // Split View: the side you clicked last
 
         // App
         let appItem = NSMenuItem(); main.addItem(appItem)
@@ -474,13 +604,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileMenu.addItem(item("Copy Path", "c", [.command, .option]) { m.copyPaths(m.orderedSelection) })
         fileMenu.addItem(.separator())
         fileMenu.addItem(item("Close Tab", "w") { [weak self] in
-            if m.tabs.count > 1, m.workspace == .browse { m.closeTab(m.activeTab) } else { self?.window.performClose(nil) } })
+            if h.tabs.count > 1, m.workspace == .browse { h.closeTab(h.activeTab) } else { self?.window.performClose(nil) } })
         let fileItem = NSMenuItem(); fileItem.submenu = fileMenu; main.addItem(fileItem)
 
         // Edit
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
-        editMenu.addItem(item("Undo Move or Trash", "z", [.command, .option], enabled: { m.undoStep != nil }) { m.undoLast() })
+        editMenu.addItem(item("Undo Move or Trash", "z", [.command, .option], enabled: { h.undoStep != nil }) { h.undoLast() })
         editMenu.addItem(.separator())
         editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
         editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
@@ -489,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.moveClipboardHere() })
         editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editMenu.addItem(.separator())
-        editMenu.addItem(item("Find", "f") { m.focusSearchToken += 1 })
+        editMenu.addItem(item("Find", "f") { h.focusSearchToken += 1 })
         let editItem = NSMenuItem(); editItem.submenu = editMenu; main.addItem(editItem)
 
         // View
@@ -520,19 +650,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.setShowHidden(!m.settings.showHidden) })
         viewMenu.addItem(.separator())
         let themeMenu = NSMenu(title: "Appearance")
-        themeMenu.addItem(item("Nour Standard", "", checked: { m.settings.theme == .standard }) { m.setTheme(.standard) })
-        themeMenu.addItem(item("Photoshop Style", "", checked: { m.settings.theme == .photoshop }) { m.setTheme(.photoshop) })
+        themeMenu.addItem(item("Nour Standard", "", checked: { m.settings.theme == .standard }) { h.setTheme(.standard) })
+        themeMenu.addItem(item("Photoshop Style", "", checked: { m.settings.theme == .photoshop }) { h.setTheme(.photoshop) })
         let themeItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: ""); themeItem.submenu = themeMenu
         viewMenu.addItem(themeItem)
         viewMenu.addItem(.separator())
+        viewMenu.addItem(item("Split View", "s", [.command, .option], checked: { h.splitView && h.workspace == .browse }) { h.toggleSplit() })
         viewMenu.addItem(item("Fill Screen", "f", [.control, .command]) { [weak self] in self?.window.toggleFill() })
-        viewMenu.addItem(item("Full Screen", "", checked: { m.fullScreen }) { [weak self] in self?.window.toggleFullScreen(nil) })
+        viewMenu.addItem(item("Full Screen", "", checked: { h.fullScreen }) { [weak self] in self?.window.toggleFullScreen(nil) })
         let viewItem = NSMenuItem(); viewItem.submenu = viewMenu; main.addItem(viewItem)
 
         // Go
         let goMenu = NSMenu(title: "Go")
-        goMenu.addItem(item("Favorites", "1", [.command, .option]) { m.setWorkspace(.favorites) })
-        goMenu.addItem(item("Browse", "2", [.command, .option]) { m.setWorkspace(.browse) })
+        goMenu.addItem(item("Favorites", "1", [.command, .option]) { h.setWorkspace(.favorites) })
+        goMenu.addItem(item("Browse", "2", [.command, .option]) { h.setWorkspace(.browse) })
         goMenu.addItem(.separator())
         goMenu.addItem(item("Back", "[", enabled: { !m.back.isEmpty }) { m.goBack() })
         goMenu.addItem(item("Forward", "]", enabled: { !m.forward.isEmpty }) { m.goForward() })
@@ -558,8 +689,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         winMenu.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
         winMenu.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
         winMenu.addItem(.separator())
-        winMenu.addItem(item("Show Next Tab", "\t", [.control], enabled: { m.tabs.count > 1 }) { m.showNextTab(1) })
-        winMenu.addItem(item("Show Previous Tab", "\t", [.control, .shift], enabled: { m.tabs.count > 1 }) { m.showNextTab(-1) })
+        winMenu.addItem(item("Show Next Tab", "\t", [.control], enabled: { h.tabs.count > 1 }) { h.showNextTab(1) })
+        winMenu.addItem(item("Show Previous Tab", "\t", [.control, .shift], enabled: { h.tabs.count > 1 }) { h.showNextTab(-1) })
         let winItem = NSMenuItem(); winItem.submenu = winMenu; main.addItem(winItem)
         NSApp.windowsMenu = winMenu
 

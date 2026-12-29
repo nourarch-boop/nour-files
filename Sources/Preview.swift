@@ -214,6 +214,8 @@ struct PreviewCanvas: View {
                 }
             case .folder:
                 FolderPreview(url: item.url)
+            case .video, .audio:
+                MediaPreview(item: item)
             case .pdf:
                 PDFPreview(url: item.url, model: m, background: m.p.nsCanvas)
             case _ where Unzipper.canUnzip(item.url):
@@ -353,11 +355,8 @@ struct FolderPreview: View {
         Group {
             if let info, !info.previews.isEmpty {
                 FolderMosaic(url: url, previews: info.previews, height: nil)
-            } else if let hex = m.folderColorHex(url) {
-                FolderGlyph(hex: hex).frame(width: 130, height: 110)
             } else {
-                Image(nsImage: ThumbCache.shared.icon(url)).resizable().aspectRatio(contentMode: .fit)
-                    .frame(width: 120, height: 120)
+                FolderArt(name: url.lastPathComponent, hex: m.folderColorHex(url), url: url).frame(width: 150, height: 141)
             }
         }
         .onAppear { m.requestInfo(url) }

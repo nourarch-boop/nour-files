@@ -95,54 +95,10 @@ extension AppModel {
 
 // MARK: - A folder drawn in any colour
 
-/// A folder icon in the chosen colour: darker back with its tab, lighter front.
+/// A folder icon in the chosen colour (the artwork is in FolderArt.swift).
 struct FolderGlyph: View {
     let hex: String
-    var body: some View {
-        GeometryReader { g in
-            let fw = min(g.size.width, g.size.height * 1.28)
-            let fh = fw / 1.28
-            ZStack(alignment: .top) {
-                FolderBackShape()
-                    .fill(LinearGradient(colors: [Hex.mix(hex, with: .black, 0.12), Hex.mix(hex, with: .black, 0.28)],
-                                         startPoint: .top, endPoint: .bottom))
-                RoundedRectangle(cornerRadius: fh * 0.09, style: .continuous)
-                    .fill(LinearGradient(colors: [Hex.mix(hex, with: .white, 0.22), Hex.mix(hex, with: .black, 0.04)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: fh * 0.09, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.35), lineWidth: max(0.5, fh * 0.012))
-                    )
-                    .frame(height: fh * 0.76)
-                    .offset(y: fh * 0.24)
-            }
-            .frame(width: fw, height: fh)
-            .shadow(color: .black.opacity(0.12), radius: fh * 0.03, y: fh * 0.02)
-            .position(x: g.size.width / 2, y: g.size.height / 2)
-        }
-    }
-}
-
-struct FolderBackShape: Shape {
-    func path(in r: CGRect) -> Path {
-        let w = r.width, h = r.height
-        let rad = h * 0.09
-        let tabW = w * 0.4, tabH = h * 0.13
-        var p = Path()
-        p.move(to: CGPoint(x: 0, y: h - rad))
-        p.addLine(to: CGPoint(x: 0, y: rad))
-        p.addQuadCurve(to: CGPoint(x: rad, y: 0), control: .zero)
-        p.addLine(to: CGPoint(x: tabW - rad, y: 0))
-        p.addQuadCurve(to: CGPoint(x: tabW + rad * 0.6, y: tabH), control: CGPoint(x: tabW, y: 0))
-        p.addLine(to: CGPoint(x: w - rad, y: tabH))
-        p.addQuadCurve(to: CGPoint(x: w, y: tabH + rad), control: CGPoint(x: w, y: tabH))
-        p.addLine(to: CGPoint(x: w, y: h - rad))
-        p.addQuadCurve(to: CGPoint(x: w - rad, y: h), control: CGPoint(x: w, y: h))
-        p.addLine(to: CGPoint(x: rad, y: h))
-        p.addQuadCurve(to: CGPoint(x: 0, y: h - rad), control: CGPoint(x: 0, y: h))
-        p.closeSubpath()
-        return p
-    }
+    var body: some View { FolderArt(hex: hex) }
 }
 
 /// The icon for any item: a coloured folder when the folder has a colour, otherwise the normal picture.
@@ -151,10 +107,12 @@ struct ItemIcon: View {
     let url: URL
     let size: CGFloat
     var height: CGFloat? = nil
+    var isFolder = false
     var body: some View {
-        if let hex = m.folderColorHex(url) {
-            FolderGlyph(hex: hex)
-                .padding((height ?? size) * 0.1)
+        let hex = m.folderColorHex(url)
+        if isFolder || hex != nil {
+            FolderArt(name: url.lastPathComponent, hex: hex, url: url)
+                .padding((height ?? size) * 0.03)
                 .frame(width: size, height: height ?? size)
         } else {
             ThumbView(url: url, size: size, height: height)

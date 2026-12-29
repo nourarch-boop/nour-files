@@ -8,6 +8,7 @@ struct SidebarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if m.sideBySide { SidePicker() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -37,6 +38,7 @@ struct SidebarPanel: View {
                             Button("Open") { m.openItem(f.url) }
                             if m.isDirectory(f.url) {
                                 Button("Open in New Tab") { m.newTab(at: f.url) }
+                                Button("Open on the Right Side") { m.openOnRight(f.url) }
                                 Button("Color…") { m.dialog = .folderColor([f.url]) }
                             }
                             Button("Reveal in Finder") { m.revealInFinder([f.url]) }
@@ -58,9 +60,11 @@ struct SidebarPanel: View {
                         .folderDrop(place.url, radius: 10)
                         .contextMenu {
                             Button("Open in New Tab") { m.newTab(at: place.url) }
+                            Button("Open on the Right Side") { m.openOnRight(place.url) }
                             Button("Color…") { m.dialog = .folderColor([place.url]) }
                         }
                     }
+                    TrashRow()
                     let vols = Locations.volumes()
                     if !vols.isEmpty {
                         SectionLabel(text: "Drives").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 6)
@@ -74,6 +78,7 @@ struct SidebarPanel: View {
                 }
                 .padding(12)
             }
+            DiskStorageBar()
             Hairline()
             VStack(spacing: 6) {
                 QuietButton(title: "Add folder…", icon: "plus", inset: true) { m.chooseFoldersToFavorite() }

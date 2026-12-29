@@ -206,6 +206,9 @@ struct LaunchOptions {
     var descending = false
     var kind: KindCategory?
     var noWelcome = false
+    var splitTest = false
+    var fullPath = false
+    var mediaTest = false
     var testWindow = false       // test runs (--data-dir or --test-window): built-in screen only, no keyboard
     var welcome = false
     var printWindow = false
@@ -255,6 +258,9 @@ struct LaunchOptions {
             case "--sort": o.sort = next().flatMap(SortKey.init(rawValue:))
             case "--desc": o.descending = true
             case "--kind": o.kind = next().flatMap(KindCategory.init(rawValue:))
+            case "--split-test": o.splitTest = true
+            case "--media-test": o.mediaTest = true
+            case "--full-path": o.fullPath = true
             case "--no-welcome": o.noWelcome = true
             case "--test-window": o.testWindow = true
             case "--welcome": o.welcome = true
