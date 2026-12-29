@@ -895,7 +895,7 @@ def _run(app, files: Path, data: Path, shots: Path, out: Path) -> int:
         check(ok and G.state.limit == "size" and "looked through" in card.footer.text().lower(),
               "A big folder: it stops after a set number of folders and says so — " + G.describe())
         guide_mod.MAX_FOLDERS = old_max
-        guide_mod.MAX_SECONDS = 0.0
+        guide_mod.MAX_SECONDS = -1.0      # not 0: the Windows clock moves in 15 ms steps, a quick search ends within one
         tw = guide_mod.GuideWalker()
         res: list = []
         tw.update.connect(lambda serial, r: res.append(r))
