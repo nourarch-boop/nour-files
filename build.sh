@@ -8,13 +8,12 @@ APP="$HOME/Applications/Nour Files.app"
 VERSION="1.0"
 
 mkdir -p build
-# App icon: design B "Nour Grey" from tools/globe-icons.swift (chosen by Nour, 2026-11-28).
-ICON_DESIGN="B"
-if [[ ! -f build/AppIcon.icns || tools/globe-icons.swift -nt build/AppIcon.icns || "$(cat build/icon-design.txt 2>/dev/null)" != "$ICON_DESIGN" ]]; then
+# App icon: the blue folder with the silver F, as on Nobara and Windows (Nour, 2026-12-28; before: the grey globe).
+ICON_ART="nobara/nourfiles/assets/icons/nour-files-512.png"
+if [[ ! -f build/AppIcon.icns || tools/folder-icon.swift -nt build/AppIcon.icns || "$ICON_ART" -nt build/AppIcon.icns ]]; then
   rm -rf build/AppIcon.iconset
-  swift tools/globe-icons.swift iconset "$ICON_DESIGN" build/AppIcon.iconset
+  swift tools/folder-icon.swift "$ICON_ART" build/AppIcon.iconset
   iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
-  echo "$ICON_DESIGN" > build/icon-design.txt
 fi
 
 swiftc -O -swift-version 5 -target arm64-apple-macos14 \
@@ -38,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>

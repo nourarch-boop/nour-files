@@ -1,7 +1,8 @@
 name: Nobara build and test
 
 # Builds Nour-Files-V<x>-Nobara-x86_64-Setup.run, installs it in a clean Fedora (Nobara's base) as a normal
-# user, runs the app's self-test there, and attaches the installer to the GitHub release of that version.
+# user, runs the app's self-test there, and puts the Setup + test results on the draft release "Nobara test build"
+# (tag nobara-ci). The Setup that passed is the one to share: copy it to the release of that version by hand.
 on:
   workflow_dispatch:
 
@@ -21,15 +22,17 @@ jobs:
       - name: Install and test on Fedora
         run: docker run --rm -v "$PWD:/w" fedora:42 bash /w/nobara/packaging/ci-fedora-test.sh
 
-      - name: Attach to the release
+      - name: Put the Setup and the test results on the draft release
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' nobara/nourfiles/__init__.py)"
-          TAG="v$VERSION"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --title "Nour Files V$VERSION" --notes "Nour Files V$VERSION"
+          TAG="nobara-ci"
+          NOTES="Built and tested by the Nobara workflow (not public). Commit $GITHUB_SHA, run $GITHUB_RUN_ID."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" --draft --title "Nobara test build" --notes "$NOTES"
           fi
           sudo chown -R "$USER" ci-out || true
           if [ -d ci-out ]; then (cd ci-out && zip -qr ../nobara-test-results.zip .); fi

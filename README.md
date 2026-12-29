@@ -10,7 +10,7 @@ per window, fixed bottom strip for actions, optional Photoshop Style) — for th
 | Download (release v1.0) | `Nour-Files-V1.0-Mac.zip` | `Nour-Files-V1.0-Nobara-x86_64-Setup.run` (one file, everything inside) | `Nour-Files-V1.0-Windows-x64-Full-Setup.exe` (one file, everything inside; `.zip` copy for email) |
 | Settings, favorites | `~/Library/Application Support/Nour Files/` | `~/.config/nour-files/` | `%APPDATA%\Nour Files\` |
 
-The Mac edition uses the Nour Grey globe icon. The Linux and Windows editions use the blue folder icon with a silver F badge.
+All editions use the blue folder icon with a silver F badge (Mac: `tools/folder-icon.swift` puts it on a white tile).
 
 # Mac version
 
@@ -44,6 +44,21 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   window Nour Files opened is closed again (never one that was already open) and Nour Files comes back to the front.
   Needs Accessibility once (System Settings ▸ Privacy & Security). Code: `Sources/OneDrive.swift`. Not on Nobara
   (OneDrive has no Linux app).
+- **Split View** (`Sources/Split.swift`; button in the top row, View ▸ Split View, ⌥⌘S): a second folder next to the
+  first, with its own Back / Forward / Up, a path you can type, its own dock and sizes. Click a side to work in it: the
+  preview, the keys and the menus follow (outlined side). Sort, theme, favorites, folder colours, cut files and Undo are
+  shared. The sidebar (Favorites, Locations, Drives, Trash) opens on the side you work in; the Left / Right switch on top
+  of it shows and chooses the side, and right-click ▸ Open on the Right Side works any time.
+  The right side is a second AppModel tied to the main one (`host` / `pane`). Tests: `--split-test --into <folder>`.
+- **Drives** (USB sticks, disks, network drives) appear in the sidebar when connected and go when removed, by themselves;
+  a side that was on a removed drive goes Home. Mac: `Sources/Drives.swift`; Nobara / Windows: `drivewatch.py` (looks
+  every 2 seconds in the background).
+- **Backspace** goes one step back on the side in use (all versions): the last folder, out of search results, or from the
+  Favorites page to the folder. While a name is being typed it removes a letter. Holding it goes back once.
+- **Folder artwork** (`Sources/FolderArt.swift`): as on Nobara / Windows. Counting never downloads cloud-only files.
+- **Video and sound** in the preview (`Sources/Media.swift`): previous, play, next, slider, auto-play, mute. Test: `--media-test`.
+- **Trash** (drop files on it; opening it here needs Full Disk Access, otherwise Finder opens it) and **disk storage**
+  in the sidebar.
 - **Floating action dock**: the actions for the selection (or for this folder when nothing is selected) sit in one
   rounded panel floating over the bottom of the list, always on one row: full names when there is room, then short
   names, tight short names, icons only, and smaller icons (names in the tooltips). At its right end one size slider
@@ -125,11 +140,11 @@ certificates: macOS treats an app signed with a revoked certificate as malware a
   screen around the menu bar and Dock (like the green button's Fill); double-click again to go back.
   Also View ▸ Fill Screen (⌃⌘F); real full screen stays in View ▸ Full Screen.
 - First launch: a welcome dialog that asks macOS for Desktop, Documents, Downloads, OneDrive access.
-- **Full path, for a moment** (Nobara and Windows; not on the Mac yet): click the folder you are in — the last
+- **Full path, for a moment**: click the folder you are in — the last
   name in the top row, or the big folder name — and the top row shows its whole path (`C:\Projects\Oystra\Drawings`),
   selected, so Ctrl+C copies it. It goes back to the names after 6 s (2.5 s after the mouse leaves it; it stays while
   the mouse is on it), on Esc / Return, a click elsewhere, or going to another folder. Long paths get smaller letters.
-- **Every file shows its own picture** (Nobara and Windows; not on the Mac yet): photos, PDFs and videos keep their
+- **Every file shows its own picture** (on the Mac: macOS' own thumbnails and icons): photos, PDFs and videos keep their
   thumbnails; programs show their own logo (.exe, shortcuts, .ico…), every other kind the icon File Explorer shows
   for it (on Nobara: the desktop theme's icon for its type). A kind no app is set for, where Windows has only its
   blank page (.json, .winmd…), gets Nour's page with the kind written on it. In the list, the icons, favorites and
@@ -159,6 +174,7 @@ Other options: `--search <text> --scope folder|subfolders|favorites|mac`, `--sor
 `--group kind|date`, `--kind image`, `--theme photoshop`, `--welcome`, `--size 1480x920`, `--hit`.
 With `--print-window`, capture the window with `screencapture -x -o -l <window number> out.png`.
 Any run with `--data-dir` (or `--test-window`) opens on the Mac's built-in screen only and never takes the keyboard.
+With the lid closed the test window stays invisible; `NF_SHOTS=<folder>` with `--split-test` saves pictures of it.
 
 ## Next
 
@@ -171,7 +187,8 @@ The filing system (rules for where files go, project / revision naming).
 (PySide6 6.12) and PyMuPDF for PDFs. The Windows edition shares the same Qt interface.
 
 - **Split View** in the Browse toolbar opens two folders side by side. Each pane has its own navigation
-  and floating action dock, and selection in either pane updates the shared preview on the right.
+  and floating action dock, and selection in either pane updates the shared preview on the right. The sidebar
+  opens on the pane in use; its Left / Right switch shows and chooses it.
 - **Folder artwork** uses a frosted front with files visible behind it. Larger tiles show the item count
   and total size. Regular folders default to Documents blue, while category colors and custom folder
   colors are retained.
@@ -227,7 +244,7 @@ stay inside the test folder. Other switches: `--data-dir`, `--open`, `--select`,
 
 The GitHub Action (`.github/workflows/nobara.yml`, run it from the Actions tab) builds the Setup.run, installs it
 in a clean Fedora as a normal user, runs the self-test there (with RAR4 and RAR5 samples), takes a real X11 picture,
-uninstalls, and attaches the Setup.run to the release.
+uninstalls, and puts the Setup.run on the draft release "Nobara test build" (tag `nobara-ci`).
 
 ## Licences of what the Nobara build carries
 

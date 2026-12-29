@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from . import glyphs, items, look, plat
 from .canvas import FAVORITE_MIME
@@ -191,7 +191,7 @@ class DiskStorageBar(QWidget):
         self.refresh()
 
     def _target_path(self) -> tuple[str, str]:
-        cur = getattr(self.win, "current_folder", "") or str(Path.home())
+        cur = getattr(self.win, "action_folder", "") or str(Path.home())
         if not os.path.exists(cur):
             cur = str(Path.home())
         if plat.WIN:   # the drive the folder is on: "Local Disk (C:)"
@@ -284,6 +284,19 @@ class SidebarPanel(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+        # Split View: which side Favorites, Locations and Drives open on; it follows the side you click
+        self.side_row = QWidget()
+        side = QHBoxLayout(self.side_row)
+        side.setContentsMargins(20, 12, 12, 0)
+        side.setSpacing(8)
+        side.addWidget(look.MutedLabel("Open on", 12))
+        side.addStretch(1)
+        self.side_switch = look.Segmented([("left", "Left", None), ("right", "Right", None)],
+                                          on_change=lambda key: win.use_side(key == "right"))
+        self.side_switch.setToolTip("Which side Favorites, Locations and Drives open on")
+        side.addWidget(self.side_switch)
+        self.side_row.hide()
+        outer.addWidget(self.side_row)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -338,7 +351,7 @@ class SidebarPanel(QFrame):
                 row.clicked.connect(w.open_trash)
                 row.menu.connect(w.trash_menu)
             else:
-                row.clicked.connect(lambda path=place.path: w.go(path))
+                row.clicked.connect(lambda path=place.path: w.open_on_side(path))
                 row.menu.connect(lambda pos, path=place.path: w.place_menu(path, pos))
             self._add(row)
         drives = items.drives()
@@ -347,11 +360,19 @@ class SidebarPanel(QFrame):
             self.lay.addLayout(look.h_box(look.SectionLabel("Drives"), margins=(8, 0, 0, 6)))
             for place in drives:
                 row = SidebarRow(w, place.title, place.icon, place.path)
-                row.clicked.connect(lambda path=place.path: w.go(path))
+                row.clicked.connect(lambda path=place.path: w.open_on_side(path))
                 row.menu.connect(lambda pos, path=place.path: w.place_menu(path, pos))
                 self._add(row)
         self.lay.addStretch(1)
         self.mark()
+
+    def show_path(self, path: str) -> None:
+        """Scrolls to a row (a drive that was just connected), once the new rows are laid out."""
+        def go():
+            row = next((r for r in self.rows if r.path == path), None)
+            if row is not None:
+                self.scroll.ensureWidgetVisible(row, 0, 12)
+        QTimer.singleShot(50, go)
 
     def _add(self, row: SidebarRow) -> None:
         self.lay.addWidget(row)
@@ -359,7 +380,11 @@ class SidebarPanel(QFrame):
 
     def mark(self) -> None:
         w = self.win
-        current = w.current_folder if w.workspace == "browse" and not w.search_active() else None
+        both = w.side_by_side()
+        right = both and w.right_active
+        self.side_row.setVisible(both)
+        self.side_switch.choose("right" if right else "left")
+        current = w.action_folder if right or (w.workspace == "browse" and not w.search_active()) else None
         for row in self.rows:
             sel = current is not None and row.path == current
             if sel != row.selected:

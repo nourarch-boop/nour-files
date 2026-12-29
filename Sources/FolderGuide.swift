@@ -580,15 +580,10 @@ struct GuideRowView: View, Equatable {
 /// macOS to hand over their icons.
 private struct GuideFolderIcon: View {
     let colorHex: String?
-    static let plain: NSImage = NSWorkspace.shared.icon(for: .folder)
 
     var body: some View {
         Group {
-            if let hex = colorHex {
-                FolderGlyph(hex: hex).padding(3)
-            } else {
-                Image(nsImage: Self.plain).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            }
+            FolderArt(hex: colorHex).padding(3)
         }
         .frame(width: 30, height: 30)
     }

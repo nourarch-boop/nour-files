@@ -10,7 +10,7 @@ from . import look, plat
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate
 from .dock import FloatingDock
-from .items import list_folder, sort_items
+from .items import list_folder, on_drive, sort_items
 
 
 class SplitPane:
@@ -74,7 +74,7 @@ class SplitPane:
         old = self.folder
         while not os.path.isdir(self.folder):
             parent = plat.parent(self.folder)
-            if parent == self.folder:
+            if parent == self.folder or (on_drive(self.folder) and not on_drive(parent)):   # the stick was taken out
                 self.folder = plat.norm(os.path.expanduser("~"))
                 break
             self.folder = parent
@@ -101,6 +101,7 @@ class SplitPane:
                                  keep=keep and old == self.folder)
         if self.window.right_pane is self:
             self.window._selection_changed()
+            self.window.sidebar.mark()
 
     def selection_changed(self) -> None:
         self.window._activate_pane(True)
@@ -142,6 +143,15 @@ class SplitPane:
         else:
             self.address.setText(plat.native(self.folder))
         self.canvas.setFocus()
+
+    def show(self, path: str) -> None:
+        """Opens a folder, or the folder a file is in with the file selected."""
+        if os.path.isfile(path):
+            path = plat.norm(path)
+            self.go(plat.parent(path))
+            self.canvas.select([path])
+        else:
+            self.go(plat.norm(path))
 
     def open_address(self) -> None:
         path = os.path.expanduser(self.address.text())

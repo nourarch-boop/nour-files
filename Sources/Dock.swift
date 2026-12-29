@@ -31,6 +31,8 @@ struct FloatingDock: View {
             row(.tight)
             row(.icons)
             row(.mini)
+            row(.mini, slider: false)          // a narrow pane in Split View
+            ScrollView(.horizontal, showsIndicators: false) { row(.mini, slider: false) }
         }
         .padding(.horizontal, 10)
         .frame(height: 46)
@@ -41,7 +43,7 @@ struct FloatingDock: View {
 
     private enum Style { case full, short, tight, icons, mini }
 
-    private func row(_ style: Style) -> some View {
+    private func row(_ style: Style, slider: Bool = true) -> some View {
         let tight = style == .tight || style == .icons || style == .mini
         let mini = style == .mini
         return HStack(spacing: mini ? 2 : (tight ? 4 : 6)) {
@@ -60,8 +62,10 @@ struct FloatingDock: View {
                 DockButton(item: it, title: style == .full ? it.title : (style == .icons || mini ? "" : (it.short ?? it.title)),
                            tight: tight, mini: mini)
             }
-            Rectangle().fill(m.p.border).frame(width: 1, height: 22).padding(.horizontal, tight ? 2 : 4)
-            SizeSlider(value: size, range: range, width: mini ? 56 : (tight ? 72 : 96), pictures: !mini).help(sizeHelp)
+            if slider {
+                Rectangle().fill(m.p.border).frame(width: 1, height: 22).padding(.horizontal, tight ? 2 : 4)
+                SizeSlider(value: size, range: range, width: mini ? 56 : (tight ? 72 : 96), pictures: !mini).help(sizeHelp)
+            }
         }
         .fixedSize()
     }

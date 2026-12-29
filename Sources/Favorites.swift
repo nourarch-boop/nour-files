@@ -170,7 +170,7 @@ struct FolderMosaic: View {
             let w = geo.size.width, h = geo.size.height
             if previews.isEmpty {
                 Group {
-                    if let hex = m.folderColorHex(url) { FolderGlyph(hex: hex) }
+                    if m.isDirectory(url) { FolderArt(name: url.lastPathComponent, hex: m.folderColorHex(url), url: url) }
                     else { Image(nsImage: ThumbCache.shared.icon(url)).resizable().aspectRatio(contentMode: .fit) }
                 }
                 .frame(width: h * 0.62, height: h * 0.62)
@@ -223,6 +223,7 @@ struct FavoriteMenu: View {
         if !m.isDirectory(url) { Button("Open With…") { m.dialog = .openWith([url]) } }
         if m.isDirectory(url) {
             Button("Open in New Tab") { m.newTab(at: url) }
+            Button("Open on the Right Side") { m.openOnRight(url) }
             Button("Color…") { m.dialog = .folderColor(targets.filter(m.isDirectory)) }
         }
         Button("Show in Browse") { m.showInBrowse(url) }
@@ -286,7 +287,7 @@ struct FavoriteRow: View {
         let selected = m.selection.contains(entry.url)
         let info = m.folderInfo[entry.url.path]
         HStack(spacing: 10) {
-            ItemIcon(url: entry.url, size: 28)
+            ItemIcon(url: entry.url, size: 28, isFolder: entry.item?.isFolder ?? false)
             Text(entry.fav.title).font(NFont.ui(13, .medium)).foregroundStyle(m.p.text.opacity(entry.exists ? 1 : 0.5))
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)

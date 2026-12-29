@@ -10,10 +10,10 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QSlider,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import APP_NAME, VERSION, apps, dialogs, look, ops, plat
+from . import APP_NAME, VERSION, apps, dialogs, items, look, ops, plat
 from .canvas import Entry, ItemCanvas, Section
 from .delegates import BrowseDelegate, FavoriteDelegate
-from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, fmt_size, list_folder, make_item, plural,
+from .items import (CATEGORIES, CATEGORY_ICONS, CATEGORY_TITLES, Item, date_group, drives, fmt_size, list_folder, make_item, plural,
                     sort_items, trash_dir)
 from .preview import PreviewPanel
 from .search import Searcher, computer_roots
@@ -25,6 +25,7 @@ from .topbar import Breadcrumbs, TabStrip
 from .guide import Guide
 from .typefind import TypeFind
 from .dock import DockItem, FloatingDock
+from .drivewatch import DriveWatch
 
 HOME = plat.norm(str(Path.home()))
 
@@ -101,6 +102,9 @@ class MainWindow(QMainWindow):
         self.loaded_folder = ""
         self.right_pane: SplitPane | None = None
         self.right_active = False
+        self.known_drives = drives()
+        self.drive_watch = DriveWatch(self.known_drives, parent=self)
+        self.drive_watch.changed.connect(self.drives_changed)
         if opts.theme:
             self.settings["theme"] = opts.theme
         if opts.view:
@@ -480,7 +484,8 @@ class MainWindow(QMainWindow):
             "fill": A("Fill Screen", self.toggle_fill, "Ctrl+Meta+F"),
             "full": A("Full Screen", self.toggle_full, "F11"),
             "reload": A("Reload", lambda: self._pane_nav("reload", lambda: self.load_folder(keep=True)), "F5"),
-            "back": A("Back", lambda: self._pane_nav("go_back", self.go_back), ["Alt+Left", "Backspace"]),
+            "back": A("Back", lambda: self._pane_nav("go_back", self.go_back), "Alt+Left"),
+            "step_back": A("Step Back", self.step_back, "Backspace"),
             "forward": A("Forward", lambda: self._pane_nav("go_forward", self.go_forward), "Alt+Right"),
             "up": A("Enclosing Folder", lambda: self._pane_nav("go_up", self.go_up), "Alt+Up"),
             "home": A("Home", lambda: self._pane_nav("go", lambda: self.go(HOME), HOME), "Alt+Home"),
@@ -492,6 +497,7 @@ class MainWindow(QMainWindow):
             "page_up": A("Previous Page", lambda: self._page(-1), "PgUp"),
             "page_down": A("Next Page", lambda: self._page(1), "PgDown"),
         }
+        self.a["step_back"].setAutoRepeat(False)      # holding Backspace goes back once
         self.a["hidden"].setChecked(self.settings["show_hidden"])
 
     def _more_menu(self) -> None:
@@ -692,6 +698,7 @@ class MainWindow(QMainWindow):
             self.canvas.setFocus()
         self.split_view_button.setChecked(enabled)
         self._selection_changed()
+        self.sidebar.mark()
 
     def _pane_nav(self, method: str, primary, *args) -> None:
         if self.right_active:
@@ -714,6 +721,7 @@ class MainWindow(QMainWindow):
             if right:
                 self.typefind.close()
             self._selection_changed(refresh_docks=False)
+            self.sidebar.mark()
 
     def set_view(self, mode: str) -> None:
         key = "view" if self.workspace == "browse" else "fav_view"
@@ -841,12 +849,51 @@ class MainWindow(QMainWindow):
         self.save_settings()
 
     def show_in_browse(self, path: str) -> None:
-        self.go(path)
+        self.open_on_side(path)
+
+    # ---- Split View: the sidebar opens on the side you are working in
+
+    def side_by_side(self) -> bool:
+        """Two folders are on screen now (not the Favorites page)."""
+        return self.workspace == "browse" and self.right_pane is not None and not self.right_pane.widget.isHidden()
+
+    def use_side(self, right: bool) -> None:
+        if self.side_by_side():
+            self._activate_pane(right)
+            self.active_canvas().setFocus()
+
+    def open_on_side(self, path: str) -> None:
+        if self.right_active and self.side_by_side():
+            if self.expanded:
+                self.toggle_expanded()
+            self.right_pane.show(path)
+        else:
+            self.go(path)
+
+    def open_on_right(self, path: str) -> None:
+        """Opens a folder in the right pane, starting Split View if it is off."""
+        if not self.side_by_side():
+            self.set_split_view(True)
+        self._activate_pane(True)
+        self.open_on_side(path)
+
+    def step_back(self) -> None:
+        """Backspace: one step back from wherever you are, on the side in use."""
+        if self.typefind.active:   # while typing a name it removes a letter
+            self.typefind.key("backspace")
+        elif self.expanded:
+            self.toggle_expanded()
+        elif self.search_active() and not self.right_active and not self.guide.visible():
+            self.search_field.clear()
+            self.active_canvas().setFocus()
+        elif self.workspace == "favorites":
+            self.set_workspace("browse")
+        elif not (self.right_pane.back if self.right_active else self.tab.back):
+            self.status("No earlier folder to go back to")
+        else:
+            self._pane_nav("go_back", self.go_back)
 
     def go_back(self) -> None:
-        if self.typefind.active:   # Backspace while typing a name removes a letter
-            self.typefind.key("backspace")
-            return
         if self.tab.back:
             self.tab.forward.append(self.current_folder)
             target = self.tab.back.pop()
@@ -875,6 +922,8 @@ class MainWindow(QMainWindow):
             while parent and not os.path.isdir(parent):
                 up = plat.parent(parent)
                 parent = "" if up == parent else up   # a drive that is gone: go home
+            if items.on_drive(folder) and not items.on_drive(parent):   # the USB stick was taken out: go home
+                parent = ""
             self.tab.folder = folder = parent or HOME
             self.status("The folder was moved or removed; showing the nearest folder")
         same = folder == self.loaded_folder
@@ -1578,6 +1627,8 @@ class MainWindow(QMainWindow):
             m.addAction("Set as Desktop Wallpaper", lambda: self.set_wallpaper(p0))
         if dirs:
             m.addAction("Open in New Tab", lambda: [self.new_tab(d) for d in dirs])
+            if len(paths) == 1:
+                m.addAction("Open on the Right Side", lambda: self.open_on_right(p0))
             m.addAction("Color…", lambda: self.choose_color(dirs))
         m.addAction("Show in Folder", lambda: self.reveal(paths))
         if len(paths) == 1:
@@ -1649,7 +1700,7 @@ class MainWindow(QMainWindow):
             return
         tdir = trash_dir()
         os.makedirs(tdir, exist_ok=True)
-        self.go(tdir)
+        self.open_on_side(tdir)
 
     def trash_menu(self, pos: QPoint) -> None:
         if plat.WIN:
@@ -1710,6 +1761,7 @@ class MainWindow(QMainWindow):
     def place_menu(self, path: str, pos: QPoint) -> None:
         m = self._menu()
         m.addAction("Open in New Tab", lambda: self.new_tab(path))
+        m.addAction("Open on the Right Side", lambda: self.open_on_right(path))
         m.addAction("Color…", lambda: self.choose_color([path]))
         if not self.is_favorite(path):
             m.addAction("Add to Favorites", lambda: self.add_favorites([path]))
@@ -2251,7 +2303,33 @@ class MainWindow(QMainWindow):
 
     # ================================================================ closing
 
+    # ================================================================ drives that come and go
+
+    def drives_changed(self, now: list) -> None:
+        """A USB stick, disk or network drive was connected or removed: the sidebar follows by itself."""
+        old = {d.path: d for d in self.known_drives}
+        new = {d.path: d for d in now}
+        self.known_drives = now
+        added = [d for p, d in new.items() if p not in old]
+        gone = [d for p, d in old.items() if p not in new]
+        for d in gone:
+            if plat.inside(self.current_folder, d.path):
+                self.tab.folder = HOME
+                self.load_folder()
+            if self.right_pane is not None and plat.inside(self.right_pane.folder, d.path):
+                self.right_pane.folder = HOME
+                self.right_pane.reload(keep=False)
+        self.sidebar.rebuild()
+        if self.workspace == "favorites":
+            self.rebuild_favorites()
+        if added:
+            self.sidebar.show_path(added[-1].path)
+            self.status(f"“{added[-1].title}” connected · it is under Drives in the sidebar")
+        elif gone:
+            self.status(f"“{gone[-1].title}” was removed")
+
     def closeEvent(self, e):  # noqa: N802
+        self.drive_watch.stop()
         g = self.normalGeometry() if (self.isMaximized() or self.isFullScreen()) else self.geometry()
         self.settings["window"] = [g.x(), g.y(), g.width(), g.height()]
         self.save_settings()

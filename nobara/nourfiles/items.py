@@ -306,6 +306,14 @@ def places() -> list[Place]:
     return out
 
 
+def on_drive(path: str) -> bool:
+    """Is it on a connected drive's place (/run/media/<user>/<drive>/…), not in the folder that holds the drives?"""
+    parts = [x for x in path.split("/") if x]
+    if parts[:2] == ["run", "media"]:
+        return len(parts) >= 4
+    return len(parts) >= 2 and parts[0] in ("media", "mnt", "Volumes")
+
+
 def drives() -> list[Place]:
     """Mounted drives: USB disks, other partitions (/run/media/<user>, /media, /mnt)."""
     if plat.WIN:

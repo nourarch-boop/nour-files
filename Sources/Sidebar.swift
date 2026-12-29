@@ -8,7 +8,8 @@ struct SidebarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
+            if m.sideBySide { SidePicker() }
+            ScrollViewReader { proxy in ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         SectionLabel(text: "Favorites")
@@ -37,6 +38,7 @@ struct SidebarPanel: View {
                             Button("Open") { m.openItem(f.url) }
                             if m.isDirectory(f.url) {
                                 Button("Open in New Tab") { m.newTab(at: f.url) }
+                                Button("Open on the Right Side") { m.openOnRight(f.url) }
                                 Button("Color…") { m.dialog = .folderColor([f.url]) }
                             }
                             Button("Reveal in Finder") { m.revealInFinder([f.url]) }
@@ -58,22 +60,34 @@ struct SidebarPanel: View {
                         .folderDrop(place.url, radius: 10)
                         .contextMenu {
                             Button("Open in New Tab") { m.newTab(at: place.url) }
+                            Button("Open on the Right Side") { m.openOnRight(place.url) }
                             Button("Color…") { m.dialog = .folderColor([place.url]) }
                         }
                     }
-                    let vols = Locations.volumes()
-                    if !vols.isEmpty {
+                    TrashRow()
+                    if !m.drives.isEmpty {
                         SectionLabel(text: "Drives").padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 6)
-                        ForEach(vols) { v in
+                        ForEach(m.drives) { v in
                             SidebarRow(title: v.title, icon: v.icon, selected: m.workspace == .browse && m.currentFolder.path == v.url.path) {
                                 m.go(to: v.url)
                             }
                             .folderDrop(v.url, radius: 10)
+                            .contextMenu {
+                                Button("Open in New Tab") { m.newTab(at: v.url) }
+                                Button("Open on the Right Side") { m.openOnRight(v.url) }
+                            }
+                            .id("drive:" + v.id)
                         }
                     }
                 }
                 .padding(12)
             }
+            .onChange(of: m.newDrive) { _, id in      // a drive was just connected: bring it into view
+                guard let id else { return }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("drive:" + id, anchor: .bottom) } }
+                m.newDrive = nil
+            } }
+            DiskStorageBar()
             Hairline()
             VStack(spacing: 6) {
                 QuietButton(title: "Add folder…", icon: "plus", inset: true) { m.chooseFoldersToFavorite() }

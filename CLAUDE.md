@@ -22,7 +22,7 @@ no glass. Optional Photoshop Style theme (charcoal, one blue #378ef0). Colour on
 folder colours. Palettes live in `Sources/Theme.swift` and `nobara/nourfiles/look.py` — keep them in step.
 
 ## Decisions already made (keep unless the owner asks)
-- App icon: design B "Nour Grey" globe (`tools/globe-icons.swift`); Linux PNGs in `nobara/nourfiles/assets/icons`.
+- App icon: blue folder with a silver F on every system (Mac tile: `tools/folder-icon.swift`; Linux/Windows PNGs in `nobara/nourfiles/assets/icons`). The grey globe is retired.
 - Workspaces Favorites | Browse; folder tabs with + in the top row; preview panel on the right (owner likes it big).
 - Double-click the top = **Fill** (green button ▸ Fill on Mac, maximise on KDE) — NOT full screen.
 - Drag files onto folders = move (other drive = copy; ⌥ on Mac / Ctrl on Linux copies). Undo in the status line.
@@ -33,9 +33,9 @@ folder colours. Palettes live in `Sources/Theme.swift` and `nobara/nourfiles/loo
 - Open With… lists the apps, default first; "Always open .ext with" also sets the system default.
 - Favorites reorder by dragging; a favorite drag never moves the folder itself.
 - Click the folder you are in (last crumb or the big folder name) = its full path in the top row for a moment,
-  selected for Ctrl+C (`topbar.Breadcrumbs.show_full_path`). Nobara/Windows only so far; the Mac still needs it.
+  selected for Ctrl+C (`topbar.Breadcrumbs.show_full_path`). On the Mac: `FullPathBar` in Split.swift.
 - File pictures: thumbnail first, then the system's own icon (program logos, File Explorer's icon per kind), then
-  Nour's labelled page when the system has only its blank page (`fileicons.py`). Nobara/Windows only so far.
+  Nour's labelled page when the system has only its blank page (`fileicons.py`). The Mac uses macOS' own icons.
 
 ## Windows rules (keep)
 - Paths inside the app are ALWAYS forward-slash ("C:/Users/…"): pass anything from os.path.join / os.walk /
@@ -59,7 +59,7 @@ signing with it makes macOS call the app malware and trash it. `build.sh` filter
 - Nobara code: `QT_QPA_PLATFORM=offscreen python3 nobara/run.py --selftest /tmp/x` (47+ checks, pictures, report.txt;
   sets XDG_* to the test folder). The GitHub Action "Nobara build and test" builds the Setup.run, installs it in
   Fedora 42 as a normal user, runs the self-test (RAR4 + RAR5), takes an X11 picture, uninstalls, and attaches the
-  installer + test results to the draft release. Remove `nobara-test-results.zip` from a release before publishing.
+  installer + test results to the DRAFT release "Nobara test build" (tag nobara-ci). Share the Setup that passed there.
 
 ## Releases
 Name files `Nour-Files-V<x>-…`. GitHub release `v<x>` holds the Nobara Setup.run, the Mac zip, SHA256SUMS.txt and the
