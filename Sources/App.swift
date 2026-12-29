@@ -350,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { 
                     if window.ignoresMouseEvents {      // unseen window (lid closed): macOS drops posted clicks, so hand them over
-                        if t == .leftMouseDown { m.mouseDown(at: CGPoint(x: x, y: y)) }
+                        if t == .leftMouseDown { clicked(e) }
                         window.sendEvent(e)
                     } else { NSApp.postEvent(e, atStart: false) }
                 }
@@ -362,6 +362,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                   let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
+        }
+        func backspace(repeated: Bool = false) {
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+                                           isARepeat: repeated, keyCode: 51) else { return }
+            if let left = keyDown(e) { window.sendEvent(left) }
+        }
+        func backspaceTest() {
+            let r = m.pane!, sub = b, fav = a.deletingLastPathComponent()
+            r.go(to: sub); let leftAt = m.currentFolder
+            backspace(); ok(r.currentFolder.path == fav.path && m.currentFolder == leftAt, "Backspace goes back on the right, the left stays")
+            m.useSide(right: false)
+            m.go(to: a); m.go(to: b); let rightAt = r.currentFolder
+            backspace(repeated: true); ok(m.currentFolder == b, "holding Backspace does not run through the folders")
+            backspace(); ok(m.currentFolder == a && r.currentFolder == rightAt, "Backspace goes back on the left, the right stays")
+            m.typeFind("n"); m.typeFind("o"); backspace()
+            ok(m.typeText == "n" && m.currentFolder == a, "while a name is being typed it removes a letter"); m.typeFindClose()
+            m.setWorkspace(.favorites); backspace(); ok(m.workspace == .browse && m.currentFolder == a, "on the Favorites page it returns to the folder")
+            m.searchText = "note"; backspace(); ok(!m.isSearchActive && m.currentFolder == a, "from search results it returns to the folder")
         }
         func sidebarTest() {
             let r = m.pane!, top = m.frames.left.minY
@@ -387,7 +406,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 ok(m.active === r, "the switch chooses Right")
                                 m.toggleSplit(); m.openOnRight(fav)
                                 ok(m.sideBySide && m.active === r && r.currentFolder.path == fav.path, "Open on the Right Side starts Split View")
-                                print("SPLIT-DONE"); fflush(stdout)
+                                backspaceTest()
+                                m.focusSearchToken += 1
+                                at(0.5) {
+                                    ok((self.window.firstResponder as? NSTextView)?.isEditable == true, "the search box has the keys")
+                                    click(m.frames.right.midX, m.frames.right.midY + 120)
+                                    at(0.5) {
+                                        ok(!(self.window.firstResponder is NSTextView) && m.active === m.pane, "a click in the list takes them back")
+                                        print("SPLIT-DONE"); fflush(stdout)
+                                    }
+                                }
                             }
                         }
                     }
@@ -467,77 +495,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func installKeyMonitor() {
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            if let self, e.window === self.window, let v = self.window.contentView {
-                self.model.mouseDown(at: CGPoint(x: e.locationInWindow.x, y: v.bounds.height - e.locationInWindow.y))
-            }
+            self?.clicked(e)
             return e
         }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, let main = self.model, e.window === self.window else { return e }
-            let m = main.active       // Split View: the keys work on the side you clicked last
-            let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if m.dialog != nil {
-                if e.keyCode == 53 { m.dialog = nil; return nil }
-                return e
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self.map { $0.keyDown(e) } ?? e }
+    }
+
+    private func clicked(_ e: NSEvent) {
+        if e.window === window, let v = window.contentView {
+            let at = CGPoint(x: e.locationInWindow.x, y: v.bounds.height - e.locationInWindow.y)
+            self.model.mouseDown(at: at)
+            // A click in the panels leaves the search or path box, so the keys (Backspace, arrows, letters) work on the list.
+            if at.y > 52, self.window.firstResponder is NSTextView, self.model.active.dialog == nil, !self.isTextBox(v, e) {
+                DispatchQueue.main.async { self.model.endEditing() }
             }
-            if main.openMenu != nil && e.keyCode == 53 { main.openMenu = nil; return nil }
-            // Page Up / Page Down turn the pages of the PDF in the preview, wherever the focus is.
-            if (e.keyCode == 121 || e.keyCode == 116) && m.pdfView != nil && !flags.contains(.command) {
-                m.pdfStep(e.keyCode == 121 ? 1 : -1)
+        }
+    }
+
+    private func isTextBox(_ root: NSView, _ e: NSEvent) -> Bool {
+        var v = (root.superview ?? root).hitTest(e.locationInWindow)
+        while let c = v { if c is NSTextField || c is NSTextView { return true }; v = c.superview }
+        return false
+    }
+
+    /// Every key in the main window comes through here first; nil = handled.
+    private func keyDown(_ e: NSEvent) -> NSEvent? {
+        guard let main = model, e.window === self.window else { return e }
+        let m = main.active       // Split View: the keys work on the side you clicked last
+        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if m.dialog != nil {
+            if e.keyCode == 53 { m.dialog = nil; return nil }
+            return e
+        }
+        if main.openMenu != nil && e.keyCode == 53 { main.openMenu = nil; return nil }
+        // Page Up / Page Down turn the pages of the PDF in the preview, wherever the focus is.
+        if (e.keyCode == 121 || e.keyCode == 116) && m.pdfView != nil && !flags.contains(.command) {
+            m.pdfStep(e.keyCode == 121 ? 1 : -1)
+            return nil
+        }
+        let editing = (self.window.firstResponder as? NSTextView)?.isEditable == true     // typing in a text box
+        if editing {
+            // Down arrow or Return in the search field moves into the results.
+            if (e.keyCode == 125 || e.keyCode == 36) && m.isSearchActive && flags.isDisjoint(with: [.command, .option, .control]) {
+                self.window.makeFirstResponder(self.window.contentView)
+                if m.selection.isEmpty { m.move(.down, extend: false) }
                 return nil
             }
-            let editing = self.window.firstResponder is NSTextView
-            if editing {
-                // Down arrow or Return in the search field moves into the results.
-                if (e.keyCode == 125 || e.keyCode == 36) && m.isSearchActive && flags.isDisjoint(with: [.command, .option, .control]) {
-                    self.window.makeFirstResponder(self.window.contentView)
-                    if m.selection.isEmpty { m.move(.down, extend: false) }
-                    return nil
-                }
-                if e.keyCode == 53 && m.guide?.visible == true { m.guideClose(); return nil }      // Esc closes the sub folder guide first
-                if e.keyCode == 53 && m.isSearchActive { m.clearSearch(); self.window.makeFirstResponder(self.window.contentView); return nil }
-                return e
-            }
-            if flags.contains(.command) || flags.contains(.control) { return e }
-            let shift = flags.contains(.shift)
-            // Type to find: letters typed on the list pick matching files in this folder (TypeFind.swift).
-            let typing = !m.typeText.isEmpty
-            if typing {
-                switch e.keyCode {
-                case 51: m.typeFindBackspace(); return nil                 // delete
-                case 53: m.typeFindClose(); return nil                     // esc
-                case 125: m.typeFindStep(1); return nil                    // down
-                case 126: m.typeFindStep(-1); return nil                   // up
-                case 48: m.typeFindStep(shift ? -1 : 1); return nil        // tab
-                case 36, 76: m.typeFindClose(); m.openSelection(); return nil
-                case 123, 124, 115, 119: m.typeFindClose()                 // left / right / home / end: back to normal
-                default: break
-                }
-            }
-            if !flags.contains(.option), m.dialog == nil, let chars = e.characters, chars.count == 1,
-               let scalar = chars.unicodeScalars.first, scalar.value >= 33 || (scalar.value == 32 && typing),
-               scalar.value != 127, !(0xF700...0xF8FF).contains(scalar.value),
-               !CharacterSet.controlCharacters.contains(scalar) {
-                m.typeFind(chars)
-                return nil
-            }
+            if e.keyCode == 53 && m.guide?.visible == true { m.guideClose(); return nil }      // Esc closes the sub folder guide first
+            if e.keyCode == 53 && m.isSearchActive { m.clearSearch(); self.window.makeFirstResponder(self.window.contentView); return nil }
+            return e
+        }
+        if flags.contains(.command) || flags.contains(.control) { return e }
+        let shift = flags.contains(.shift)
+        // Type to find: letters typed on the list pick matching files in this folder (TypeFind.swift).
+        let typing = !m.typeText.isEmpty
+        if typing {
             switch e.keyCode {
-            case 49: m.quickLook(); return nil                       // space
-            case 126: m.move(.up, extend: shift); return nil
-            case 125: m.move(.down, extend: shift); return nil
-            case 123: m.move(.left, extend: shift); return nil
-            case 124: m.move(.right, extend: shift); return nil
-            case 115: m.move(.home, extend: shift); return nil
-            case 119: m.move(.end, extend: shift); return nil
-            case 36, 76: m.openSelection(); return nil               // return / enter
-            case 53:                                                   // esc
-                if m.guide?.visible == true { m.guideClose() }
-                else if m.cutPending { m.cancelCut() }
-                else if m.previewExpanded { m.previewExpanded = false }
-                else if m.isSearchActive { m.clearSearch() } else { m.clearSelection() }
-                return nil
-            default: return e
+            case 51: m.typeFindBackspace(); return nil                 // delete
+            case 53: m.typeFindClose(); return nil                     // esc
+            case 125: m.typeFindStep(1); return nil                    // down
+            case 126: m.typeFindStep(-1); return nil                   // up
+            case 48: m.typeFindStep(shift ? -1 : 1); return nil        // tab
+            case 36, 76: m.typeFindClose(); m.openSelection(); return nil
+            case 123, 124, 115, 119: m.typeFindClose()                 // left / right / home / end: back to normal
+            default: break
             }
+        }
+        if !flags.contains(.option), m.dialog == nil, let chars = e.characters, chars.count == 1,
+           let scalar = chars.unicodeScalars.first, scalar.value >= 33 || (scalar.value == 32 && typing),
+           scalar.value != 127, !(0xF700...0xF8FF).contains(scalar.value),
+           !CharacterSet.controlCharacters.contains(scalar) {
+            m.typeFind(chars)
+            return nil
+        }
+        switch e.keyCode {
+        case 51:                                                   // backspace: back, on the side you are in
+            if !e.isARepeat { m.stepBack() }                       // holding it down goes back once
+            return nil
+        case 49: m.quickLook(); return nil                       // space
+        case 126: m.move(.up, extend: shift); return nil
+        case 125: m.move(.down, extend: shift); return nil
+        case 123: m.move(.left, extend: shift); return nil
+        case 124: m.move(.right, extend: shift); return nil
+        case 115: m.move(.home, extend: shift); return nil
+        case 119: m.move(.end, extend: shift); return nil
+        case 36, 76: m.openSelection(); return nil               // return / enter
+        case 53:                                                   // esc
+            if m.guide?.visible == true { m.guideClose() }
+            else if m.cutPending { m.cancelCut() }
+            else if m.previewExpanded { m.previewExpanded = false }
+            else if m.isSearchActive { m.clearSearch() } else { m.clearSelection() }
+            return nil
+        default: return e
         }
     }
 

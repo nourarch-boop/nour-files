@@ -480,7 +480,8 @@ class MainWindow(QMainWindow):
             "fill": A("Fill Screen", self.toggle_fill, "Ctrl+Meta+F"),
             "full": A("Full Screen", self.toggle_full, "F11"),
             "reload": A("Reload", lambda: self._pane_nav("reload", lambda: self.load_folder(keep=True)), "F5"),
-            "back": A("Back", lambda: self._pane_nav("go_back", self.go_back), ["Alt+Left", "Backspace"]),
+            "back": A("Back", lambda: self._pane_nav("go_back", self.go_back), "Alt+Left"),
+            "step_back": A("Step Back", self.step_back, "Backspace"),
             "forward": A("Forward", lambda: self._pane_nav("go_forward", self.go_forward), "Alt+Right"),
             "up": A("Enclosing Folder", lambda: self._pane_nav("go_up", self.go_up), "Alt+Up"),
             "home": A("Home", lambda: self._pane_nav("go", lambda: self.go(HOME), HOME), "Alt+Home"),
@@ -492,6 +493,7 @@ class MainWindow(QMainWindow):
             "page_up": A("Previous Page", lambda: self._page(-1), "PgUp"),
             "page_down": A("Next Page", lambda: self._page(1), "PgDown"),
         }
+        self.a["step_back"].setAutoRepeat(False)      # holding Backspace goes back once
         self.a["hidden"].setChecked(self.settings["show_hidden"])
 
     def _more_menu(self) -> None:
@@ -871,10 +873,23 @@ class MainWindow(QMainWindow):
         self._activate_pane(True)
         self.open_on_side(path)
 
-    def go_back(self) -> None:
-        if self.typefind.active:   # Backspace while typing a name removes a letter
+    def step_back(self) -> None:
+        """Backspace: one step back from wherever you are, on the side in use."""
+        if self.typefind.active:   # while typing a name it removes a letter
             self.typefind.key("backspace")
-            return
+        elif self.expanded:
+            self.toggle_expanded()
+        elif self.search_active() and not self.right_active and not self.guide.visible():
+            self.search_field.clear()
+            self.active_canvas().setFocus()
+        elif self.workspace == "favorites":
+            self.set_workspace("browse")
+        elif not (self.right_pane.back if self.right_active else self.tab.back):
+            self.status("No earlier folder to go back to")
+        else:
+            self._pane_nav("go_back", self.go_back)
+
+    def go_back(self) -> None:
         if self.tab.back:
             self.tab.forward.append(self.current_folder)
             target = self.tab.back.pop()

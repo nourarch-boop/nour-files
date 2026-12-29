@@ -485,6 +485,15 @@ final class AppModel: ObservableObject {
         go(to: u, record: false)
     }
 
+    /// Backspace: one step back from wherever you are on this side.
+    func stepBack() {
+        if previewExpanded { previewExpanded = false }
+        else if isSearchActive && guide?.visible != true { clearSearch() }
+        else if workspace == .favorites { setWorkspace(.browse) }
+        else if back.isEmpty { status = "No earlier folder to go back to" }
+        else { goBack() }
+    }
+
     func goForward() {
         guard let u = forward.popLast() else { return }
         back.append(currentFolder)
